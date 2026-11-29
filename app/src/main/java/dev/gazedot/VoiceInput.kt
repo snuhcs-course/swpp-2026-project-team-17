@@ -49,6 +49,7 @@ class VoiceInput(private val context: Context) : RecognitionListener {
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
             })
             TrackerState.speaking=true
+            NoTouchTelemetry.event("voice_start")
             TrackerState.actionStatus="음성 입력 준비 중…"
             recognizer!!.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)

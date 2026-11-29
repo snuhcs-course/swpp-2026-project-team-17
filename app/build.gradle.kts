@@ -5,6 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 if (file("google-services.json").isFile) apply(plugin = "com.google.gms.google-services")
+if (file("google-services.json").isFile) apply(plugin = "com.google.firebase.crashlytics")
 // OpenAI provider/model/key settings stay in server/.env. Only a proxy URL belongs in the APK.
 val predictionProperties = Properties().apply {
     val config = rootProject.file("online-prediction.properties")
@@ -19,8 +20,8 @@ android {
         applicationId = "dev.gazedot"
         minSdk = 26
         targetSdk = 35
-        versionCode = 64
-        versionName = "0.16.4-calibration"
+        versionCode = 65
+        versionName = "0.16.5-telemetry"
         testInstrumentationRunner = "dev.gazedot.FrameLifetimeInstrumentation"
         ndk { abiFilters += providers.gradleProperty("targetAbi").orNull?.let { listOf(it) } ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         buildConfigField("String", "PREDICTION_SERVER_URL", "\"$predictionUrl\"")
@@ -37,6 +38,8 @@ dependencies {
     // Pin to the existing Kotlin 2.1 toolchain; newer Analytics requires Kotlin 2.4.
     implementation(platform("com.google.firebase:firebase-bom:33.16.0"))
     implementation("com.google.firebase:firebase-analytics")
+    implementation("com.google.firebase:firebase-crashlytics")
+    implementation("com.google.firebase:firebase-crashlytics-ndk")
     // Analytics' Play Services dependency otherwise brings Fragment 1.0.0,
     // incompatible with our existing Activity Result permission launchers.
     implementation("androidx.fragment:fragment:1.8.6")

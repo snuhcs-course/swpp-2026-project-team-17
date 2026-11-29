@@ -4,8 +4,11 @@ import android.app.Application
 import android.content.Context
 import android.os.Bundle
 import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import com.google.firebase.FirebaseApp
 import com.google.firebase.analytics.FirebaseAnalytics
+import com.google.firebase.crashlytics.FirebaseCrashlytics
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -18,6 +21,7 @@ class NoTouchApplication : Application() {
 object NoTouchTelemetry {
     private var context: Context? = null
     private var analytics: FirebaseAnalytics? = null
+    private var crashes: FirebaseCrashlytics? = null
     private val window = TelemetryWindow()
     private val recent = ArrayDeque<JSONObject>()
     private var session = UUID.randomUUID().toString()
@@ -34,6 +38,12 @@ object NoTouchTelemetry {
             if (FirebaseApp.initializeApp(context) != null) FirebaseAnalytics.getInstance(context) else null
         }.getOrNull()
         runCatching { analytics?.setAnalyticsCollectionEnabled(enabled) }
+        crashes=runCatching { if(analytics!=null) FirebaseCrashlytics.getInstance() else null }.getOrNull()
+        runCatching {
+            crashes?.setCrashlyticsCollectionEnabled(enabled)
+            crashes?.setCustomKey("app_build",BuildConfig.VERSION_CODE)
+            crashes?.setCustomKey("trace_session",session)
+        }
         event("telemetry_started")
     }
     fun setEnabled(value: Boolean) {
@@ -41,10 +51,20 @@ object NoTouchTelemetry {
         context?.getSharedPreferences("telemetry", Context.MODE_PRIVATE)?.edit()?.putBoolean("enabled",value)?.apply()
         window.reset(); lastPoint=-1; lastSummary=-1
         runCatching { analytics?.setAnalyticsCollectionEnabled(value) }
+        runCatching { crashes?.setCrashlyticsCollectionEnabled(value); if(!value) crashes?.deleteUnsentReports() }
         if (!value) { recent.clear(); runCatching { analytics?.resetAnalyticsData() } }
         else { session=UUID.randomUUID().toString(); seq=0; event("telemetry_enabled") }
     }
     fun event(name: String, values: Map<String, Any> = emptyMap()) {
+        if(Looper.myLooper()!=Looper.getMainLooper()) {
+            Handler(Looper.getMainLooper()).post { event(name,values) };return
+        }
+        emit(name,values)
+        TelemetryMetrics.derive(name,values).forEach { emit(it.first,it.second) }
+    }
+    fun response(operation:String, began:Long, result:String) = event("response_time",mapOf(
+        "operation" to operation,"duration_ms" to (SystemClock.elapsedRealtime()-began).coerceAtLeast(0),"result" to result))
+    private fun emit(name: String, values: Map<String, Any>) {
         if (!enabled) return
         // A telemetry failure must never interrupt camera processing or a gesture callback.
         runCatching {
@@ -63,6 +83,7 @@ object NoTouchTelemetry {
             recent.addLast(json)
             while (recent.size>300) recent.removeFirst()
             analytics?.logEvent(name,bundle)
+            if(name=="feature_usage") crashes?.log("feature:${values["feature"]}")
         }
     }
     fun frame(at: Long, latency: Long, eye: EyeState, point: Pair<Double,Double>?, quality: String,

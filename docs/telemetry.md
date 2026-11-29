@@ -1,5 +1,43 @@
 # NoTouch telemetry
 
+## Required metrics (v65)
+
+| Requirement | Implementation / interpretation |
+| --- | --- |
+| ANR, target <1% | Firebase Crashlytics system ANR reports on Android 11+. Team KPI: distinct Firebase sessions with an ANR / distinct eligible collected Firebase sessions, same build and reporting period. Older Android is unsupported, not zero ANRs. |
+| Crash report | Crashlytics Java/Kotlin fatal reports plus NDK crash capture: exception/stack, device/OS, build, session and feature breadcrumbs. MediaPipe's stripped native libraries may lack full symbol names. |
+| Feature usage | `feature_usage`, `feature`, `count=1`: tracking start, calibration start, click/scroll request, writing-panel open, text insert request, voice start, AI prediction request. Count requests separately from completed results; never count all callback stages as separate uses. |
+| Response time | `response_time`, `operation`, `duration_ms`, `result`: gesture dispatch-to-callback, text insertion-to-confirmation, AI/config HTTP request duration including failures. `gaze_window` supplies frame latency mean/p95/max. |
+
+Use the event count grouped by `feature` for usage. Response-time results must be
+segmented by operation and result: report mean and p95, not only successful calls.
+Gesture duration includes the configured swipe/tap time, not dwell waiting or proof
+the intended button was activated. Prediction HTTP duration excludes debounce and
+executor waiting; it is not the full time from typing to rendered candidates.
+Calibration is counted per run; collection itself is not a latency benchmark.
+
+Crashlytics follows the existing collection switch. Fatal exceptions are captured by
+the SDK without a custom uncaught-exception handler. No intentional crash/ANR trigger
+is installed in the normal UI. Exception messages/stacks and SDK installation/session
+metadata are part of crash reports; custom logs do not include message contents,
+screens, images, microphone data or keys.
+
+The `tracking_wait` camera watchdog is **not an OS ANR** and is never counted as one.
+ANR <1% is a target, not an achieved result. Firebase sessions and Crashlytics BigQuery
+export must be linked before running [the session-rate query](telemetry-anr-rate.sql).
+That export and live SQL execution are not yet verified/configured by this change;
+no measured rate or cloud alert is claimed. Crashlytics issues remain viewable in its
+console without the optional SQL export. Play's user-based ANR rate is a different metric.
+
+Device acceptance is still pending: use a disposable debug test build/device to trigger
+one fatal exception and one real OS ANR, restart, and verify reports in Crashlytics.
+Exclude those intentional test runs from release KPI reporting. Confirm ordinary
+feature/response events and opt-out behavior in Analytics DebugView as well.
+
+References: [Crashlytics setup](https://firebase.google.com/docs/crashlytics/android/get-started),
+[ANR support](https://firebase.google.com/docs/crashlytics/troubleshooting),
+[export schema](https://firebase.google.com/docs/crashlytics/bigquery-dataset-schema).
+
 Based on Tutorial 09, pages 16–29: Firebase Analytics custom events and DebugView.
 This is observation only; it does not alter calibration, prediction, smoothing or dwell decisions.
 
@@ -83,3 +121,5 @@ Firebase BoM is pinned to 33.16.0 for the existing Kotlin 2.1 compiler; Fragment
 Sources: https://firebase.google.com/docs/android/setup and https://firebase.google.com/docs/analytics/android/configure-data-collection
 
 v63 validation (2026-11-28): testDebugUnitTest, assembleDebug and lintDebug passed; 212 tests, zero failures/errors, zero lint errors. Actual device receipt remains pending.
+
+v65 validation (2026-11-29): testDebugUnitTest, assembleDebug and lintDebug passed; 224 tests, zero failures/errors, zero lint errors. APK signature/version and Crashlytics mapping ID verified. No physical crash/ANR delivery or live BigQuery query has been verified.

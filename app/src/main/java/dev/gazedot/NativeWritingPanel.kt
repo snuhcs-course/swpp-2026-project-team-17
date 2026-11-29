@@ -129,6 +129,7 @@ internal class NativeWritingPanel(
         }
         panel.visibility = View.INVISIBLE
         if (runCatching { manager.addView(panel, params) }.isFailure) { close(); return false }
+        NoTouchTelemetry.event("text_entry_open")
         TrackerState.raiseGazeOverlay?.invoke()
         TrackerState.observe(observer)
         main.post(heartbeat)
@@ -235,11 +236,17 @@ internal class NativeWritingPanel(
         buttons.filterKeys { it.startsWith("candidate:") }.values.forEach { it.isEnabled = !inFlight && !target.invalid }
     }
 
+    private var writeBegan:Long?=null
+    private fun recordWriteStart() {
+        writeBegan=SystemClock.elapsedRealtime()
+        NoTouchTelemetry.event("text_write_requested")
+    }
     private fun insertPhrase(phrase: String) {
         if (inFlight || target.invalid) return
         syncEditor()
         if (closed || target.invalid) return
         inFlight = true; renderCandidates()
+        recordWriteStart()
         target.insert(phrase, ::finishWrite)
     }
 
@@ -248,10 +255,12 @@ internal class NativeWritingPanel(
         syncEditor()
         if (closed || candidate.version != version || last.candidatePlan(candidate) == null) return
         inFlight = true; renderCandidates()
+        recordWriteStart()
         target.applyCandidate(candidate, ::finishWrite)
     }
 
     private fun finishWrite(result: WriteResult) {
+        writeBegan?.let { NoTouchTelemetry.response("text_insert",it,result.name.lowercase()) };writeBegan=null
         if (closed) return
         inFlight = false
         when (result) {

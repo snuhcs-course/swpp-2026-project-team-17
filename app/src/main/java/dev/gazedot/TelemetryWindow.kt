@@ -33,6 +33,8 @@ internal class TelemetryWindow {
         val result = mapOf<String, Any>("duration_ms" to (now-began).coerceAtLeast(0),
             "frames" to frames, "open_frames" to open, "stale_frames" to stale,
             "missing_points" to missing, "jump_steps" to jumps, "max_gap_ms" to maxGap,
+            "latency_mean_ms" to sorted.average(),
+            "latency_max_ms" to sorted.last(),
             "latency_p95_ms" to sorted[(kotlin.math.ceil(sorted.size*.95).toInt()-1).coerceAtLeast(0)])
         reset()
         return result

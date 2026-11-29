@@ -2,6 +2,7 @@ package dev.gazedot
 
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URL
@@ -30,6 +31,10 @@ internal class WritingPredictions(private val changed: () -> Unit) {
     private fun request(path: String, body: JSONObject? = null): JSONObject {
         check(configured)
         val c = URL(endpoint + path).openConnection() as HttpsURLConnection
+        val began=SystemClock.elapsedRealtime()
+        var outcome="error"
+        val operation=if(path=="/v2/predictions") "ai_prediction" else "ai_config"
+        if(operation=="ai_prediction") NoTouchTelemetry.event("prediction_requested")
         connection = c
         try {
             c.connectTimeout = 5_000; c.readTimeout = 25_000
@@ -42,10 +47,11 @@ internal class WritingPredictions(private val changed: () -> Unit) {
                 InstallationProof.headers(path, bytes).forEach { (name, value) -> c.setRequestProperty(name, value) }
                 c.outputStream.use { it.write(bytes) }
             }
-            if (c.responseCode != 200) throw PredictionFailure(c.responseCode)
+            if (c.responseCode != 200) { outcome="http_${c.responseCode}";throw PredictionFailure(c.responseCode) }
             val bytes = c.inputStream.use { it.readBytesLimited(16_384) }
-            return JSONObject(bytes.toString(Charsets.UTF_8))
+            return JSONObject(bytes.toString(Charsets.UTF_8)).also { outcome="success" }
         } finally {
+            NoTouchTelemetry.response(operation,began,outcome)
             c.disconnect()
             if (connection === c) connection = null
         }
