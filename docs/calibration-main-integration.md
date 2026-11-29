@@ -1,5 +1,28 @@
 # Calibration integration into main — 2026-11-25
 
+## Acquisition follow-up — 2026-11-29
+
+The older sections below describe historical integrations, not all current behavior.
+This change keeps the existing per-eye affine ridge mapping, UI layout and runtime
+filter. No nonlinear fitting, retargeting or old-capture-specific coefficient tuning
+is introduced.
+
+- The 600 ms settling interval starts when the target is drawn, including after a
+  retry/transition. Delayed delivery of pre-settle frames cannot populate the target.
+- Accepted frames are at least 50 ms apart: 24 samples span at least 1.15 seconds,
+  regardless of camera frame rate. This reduces burst sampling; it does not make
+  observations statistically independent or prove fixation on the target.
+- A near-rank-one normalized eye signal (correlation squared above 0.99) cannot
+  produce a new two-axis model. Regularization must not hide a missing independent
+  axis. These are engineering guardrails, not thresholds fitted to past user captures.
+- Same-fixation holdout error remains an internal diagnostic, not a true accuracy
+  result. A future physical trial must use separate targets/repeated sessions and
+  count missing predictions, with Euclidean error expressed in screen-width units.
+  No 95% accuracy or real-device improvement is established by unit tests.
+
+Methodological reference: [Tobii SDK calibration/validation](https://www.developer.tobiipro.com/commonconcepts/calibration.html),
+which distinguishes calibration fitting from a separate validation presentation.
+
 ## Follow-up: restore the v46 runtime and horizontal bars
 
 The initial selective integration below left main's old frame delivery, filter and vertical-only bar controller in place. This did not reproduce the full v46 tracking behavior. The follow-up copies `GazePipeline`, `GazeStabilizer`, `TrackingService`, `TrackingStatus`, `LatestFrameDelivery`, `EdgeScrollBar`, `DotOverlay`, `EyeGestures` and `ControlAccessibilityService` directly from `a02db2b`. Calibration acquisition, per-eye models and eye classification also match that revision. No new tracking algorithm is introduced.
@@ -37,3 +60,5 @@ Command: `gradlew.bat :app:testDebugUnitTest :app:compileDebugKotlin :app:lintDe
 Results: **BUILD SUCCESSFUL**; 180 JVM tests passed, zero failures/errors/skips. Android debug compilation passed. Lint reported zero errors and 50 warnings. `git diff --check` passed. Physical-phone calibration accuracy and accessibility interaction require device validation; synthetic tests do not establish either. No APK was packaged for this source-integration request.
 
 Retargeting reconnection validation: the same command passed with 181 tests, zero failures/errors/skips and zero lint errors (50 warnings). The added integration test checks that screen-space correction reaches runtime prediction and is not inherited by a newly fitted calibration. Physical navigation and accuracy have not been tested on a phone.
+
+2026-11-29 acquisition validation: testDebugUnitTest and lintDebug passed; 220 tests, zero failures/errors, zero lint errors. No APK or physical accuracy result for this change.

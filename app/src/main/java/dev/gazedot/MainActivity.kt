@@ -455,7 +455,7 @@ class MainActivity : ComponentActivity() {
 
     private inner class CalibrationView(private val session: Long, val returnToRecovery: Boolean) : View(this@MainActivity) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val acquisition = ScreenCalibration(SystemClock.uptimeMillis())
+        private val acquisition = ScreenCalibration(SystemClock.uptimeMillis(),requirePresentation=true)
         private var closed = false
         private val buttons = mutableListOf<Pair<RectF,()->Unit>>()
         private var reportSaved = false
@@ -556,6 +556,7 @@ class MainActivity : ComponentActivity() {
             val x=(target.first*width).toFloat();val y=(target.second*height).toFloat()
             paint.color=Color.rgb(96,165,250);canvas.drawCircle(x,y,13*d,paint)
             paint.color=Color.WHITE;canvas.drawCircle(x,y,3*d,paint)
+            acquisition.targetPresented(acquisition.index,SystemClock.uptimeMillis())
             paint.style=Paint.Style.STROKE;paint.strokeWidth=3*d
             canvas.drawArc(x-23*d,y-23*d,x+23*d,y+23*d,-90f,360f*acquisition.progress,false,paint)
             paint.style=Paint.Style.FILL

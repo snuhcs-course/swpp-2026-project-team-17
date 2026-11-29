@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GazeMathTest {
+    @Test fun twoDimensionalSpreadMustNotBeOnlyOneDiagonalSignal() {
+        // Enough X/Y variance and a small training residual are not enough if both
+        // observed axes contain the same signal. Do not manufacture a 2-D mapping.
+        val anchors=(0..8).map { i ->
+            val v=(i-4)*.02
+            Anchor(eye(v,2*v),.5+v*2,.5+v*2)
+        }
+        assertNull(GazeModel.fit(anchors))
+    }
     @Test fun validPerEyeSignalsDoNotDependOnAnUnusedAveragedFeatureFit() {
         fun features(x:Double,y:Double)=EyeFeatures(0.0,0.0,.5,.5,.3,
             leftX=(x-.5)*.3,leftY=(y-.5)*.2,rightX=-(x-.5)*.4,rightY=-(y-.5)*.25)

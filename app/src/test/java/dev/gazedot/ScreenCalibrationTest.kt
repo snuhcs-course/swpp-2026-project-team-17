@@ -4,6 +4,38 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ScreenCalibrationTest {
+    @Test fun delayedFirstDrawDoesNotCollectUndisplayedTargetFrames() {
+        val c=ScreenCalibration(0,requirePresentation=true);val target=.5 to .5
+        c.observe(sample(2000,.5,.5),2000,target,"missing")
+        assertEquals(0,c.count)
+        c.targetPresented(0,2000)
+        c.targetPresented(0,2500) // redraw must not restart the settle timer
+        c.observe(sample(2550,.5,.5),2600,target,"missing")
+        assertEquals(0,c.count)
+        c.observe(sample(2600,.5,.5),2600,target,"missing")
+        assertEquals(1,c.count)
+    }
+    @Test fun highFrameRateCannotFinishTargetInABurst() {
+        val c=ScreenCalibration(0);val target=.5 to .5
+        for(t in 650L..880L step 10) c.observe(sample(t,.5,.5),t,target,"missing")
+        assertEquals(5,c.count);assertEquals(0,c.completedCount)
+        for(t in 900L..1800L step 50) c.observe(sample(t,.5,.5),t,target,"missing")
+        assertEquals(1,c.completedCount)
+    }
+    @Test fun nextTargetWaitsForItsOwnPresentationAndSettle() {
+        val c=ScreenCalibration(0,requirePresentation=true);val target=.5 to .5
+        c.targetPresented(0,0)
+        for(t in 600L..1750L step 50) c.observe(sample(t,.5,.5),t,target,"missing")
+        assertEquals(1,c.index)
+        c.observe(sample(2500,.08,.5),2500,.08 to .5,"missing")
+        assertEquals(0,c.count)
+        c.targetPresented(0,2500) // stale draw notification for previous point
+        c.targetPresented(1,2600)
+        c.observe(sample(3150,.08,.5),3200,.08 to .5,"missing")
+        assertEquals(0,c.count)
+        c.observe(sample(3200,.08,.5),3200,.08 to .5,"missing")
+        assertEquals(1,c.count)
+    }
     @Test fun futureFrameCannotLockOutNormalCameraFrames() {
         val c=ScreenCalibration(0);val target=.5 to .5
         c.observe(sample(999999,.5,.5),650,target,"missing")

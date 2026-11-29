@@ -105,6 +105,10 @@ class GazeModel private constructor(
             val sy = sqrt(anchors.map { (it.eye.y - my).pow(2) }.average())
             val cnn = anchors.first().eye.source == GazeSource.ITRACKER
             if (sx < (if(cnn) .15 else .008) || sy < (if(cnn) .15 else .006)) return null
+            // A diagonal/one-dimensional signal cannot identify two independent screen axes.
+            // Ridge alone hides this rank deficiency and can produce a compressed mapping.
+            val correlation=anchors.map { (it.eye.x-mx)*(it.eye.y-my)/(sx*sy) }.average()
+            if(1-correlation*correlation < .01) return null
             val rows = anchors.map { doubleArrayOf(1.0, (it.eye.x - mx) / sx, (it.eye.y - my) / sy) }
             val wx = solve(rows, anchors.map { it.x }) ?: return null
             val wy = solve(rows, anchors.map { it.y }) ?: return null

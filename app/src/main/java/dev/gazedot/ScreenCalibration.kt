@@ -3,12 +3,14 @@ package dev.gazedot
 import kotlin.math.*
 
 /** Target acquisition independent of Android UI, head pose, iris diameter and the old gaze model. */
-internal class ScreenCalibration(startAt: Long) {
+internal class ScreenCalibration(startAt: Long, private val requirePresentation:Boolean=false) {
     val targets = listOf(.5 to .5, .08 to .5, .92 to .5, .5 to .08, .5 to .92,
         .08 to .08, .92 to .08, .92 to .92, .08 to .92)
     private val groups = MutableList<CalibrationFixation?>(targets.size) { null }
     private val samples = mutableListOf<EyeFeatures>()
-    private var readyAt = startAt + 600
+    private var readyAt = if(requirePresentation) Long.MAX_VALUE else startAt + 600
+    private var presented = !requirePresentation
+    private var lastAccepted = -1L
     private var lastSeen = -1L
     private var lastValid = startAt
     private var interrupted = false
@@ -19,6 +21,11 @@ internal class ScreenCalibration(startAt: Long) {
     val progress get() = (count / 24f).coerceIn(0f,1f)
     val completedCount get() = groups.count { it != null }
     fun fixations() = groups.filterNotNull()
+    /** Start settling only after this target has actually been drawn, not when its view was created. */
+    fun targetPresented(target:Int,at:Long) {
+        if(target!=index || presented || review!=null) return
+        presented=true;readyAt=at+600
+    }
     data class Review(val model: GazeModel?, val report: String, val worstTarget: Int,
         val rms: Double? = null, val maxTargetError: Double? = null)
 
@@ -42,7 +49,11 @@ internal class ScreenCalibration(startAt: Long) {
         lastValid=now
         if(interrupted) { readyAt=max(readyAt,sample.timestampMs+150);interrupted=false }
         if(sample.timestampMs<readyAt) { hint="점 가운데에 시선을 잠시 멈춰 주세요";return }
+        // Count time-separated observations, not a burst of highly correlated camera frames.
+        // 24 samples span at least 1.15 seconds at every camera frame rate.
+        if(lastAccepted>=0 && sample.timestampMs-lastAccepted<50) return
         samples += f
+        lastAccepted=sample.timestampMs
         hint="눈 표본 $count/24개 · 같은 점을 바라보세요"
         if(count<24) return
         groups[index]=CalibrationFixation(samples.toList(),targetOnDisplay.first,targetOnDisplay.second)
@@ -55,7 +66,9 @@ internal class ScreenCalibration(startAt: Long) {
     }
     fun restart(now: Long) { groups.indices.forEach { groups[it]=null };review=null;begin(0,now) }
     private fun begin(target:Int,now:Long) {
-        index=target;samples.clear();readyAt=now+600;lastValid=now;interrupted=false
+        index=target;samples.clear();lastAccepted=-1
+        presented=!requirePresentation;readyAt=if(presented) now+600 else Long.MAX_VALUE
+        lastValid=now;interrupted=false
         hint="${target+1}번 점을 바라보세요 · 완료 $completedCount/9"
     }
     companion object {
