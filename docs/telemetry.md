@@ -25,8 +25,10 @@ screens, images, microphone data or keys.
 The `tracking_wait` camera watchdog is **not an OS ANR** and is never counted as one.
 ANR <1% is a target, not an achieved result. Firebase sessions and Crashlytics BigQuery
 export must be linked before running [the session-rate query](telemetry-anr-rate.sql).
-That export and live SQL execution are not yet verified/configured by this change;
-no measured rate or cloud alert is claimed. Crashlytics issues remain viewable in its
+Crashlytics and sessions export are now linked in Seoul (`asia-northeast3`), with
+streaming disabled. Export delivery and live SQL execution are not yet verified;
+Google Cloud signup is blocked by its commercial-use requirement. No scheduled
+aggregation, measured rate or cloud alert is claimed. Crashlytics issues remain viewable in its
 console without the optional SQL export. Play's user-based ANR rate is a different metric.
 
 Device acceptance is still pending: use a disposable debug test build/device to trigger
@@ -42,6 +44,45 @@ Based on Tutorial 09, pages 16–29: Firebase Analytics custom events and DebugV
 This is observation only; it does not alter calibration, prediction, smoothing or dwell decisions.
 
 ## Setup
+
+### Console configuration verified on November 29, 2026
+
+Analytics property `566102475` now has these event-scoped custom definitions:
+
+| Display name | Event parameter | Type |
+| --- | --- | --- |
+| NoTouch feature | `feature` | Dimension |
+| NoTouch operation | `operation` | Dimension |
+| NoTouch result | `result` | Dimension |
+| NoTouch build | `app_build` | Dimension |
+| NoTouch duration ms | `duration_ms` | Metric, milliseconds |
+
+For usage, filter to `event_name = feature_usage`, group by NoTouch feature and
+NoTouch build, and use **event count**. This measures requests, not completed tasks.
+For response timing, filter to `event_name = response_time`, group by operation,
+result and build. Divide the summed duration metric by the corresponding event
+count for mean latency. Do not interpret a summed duration as a mean or p95;
+percentiles require event-level data. In particular, exclude `gaze_window`, which
+also has a `duration_ms` parameter but measures a different interval.
+
+Console verification: Crashlytics reports that the app was detected and is waiting
+for a crash. This is not evidence that a crash or ANR report has been delivered.
+The Analytics standard report for November 1–28 contained no data; it did not
+include November 29 and is not proof that current-day upload has failed.
+No device is currently attached through ADB, so end-to-end acceptance is pending.
+
+Remaining acceptance gates:
+
+1. Run v65 with the team configuration on a test device; confirm `telemetry_started`,
+   `feature_usage`, and `response_time` with build 65 in DebugView.
+2. Verify opt-out, then use a disposable test build for a fatal crash and a real
+   Android 11+ OS ANR. Restart and verify each report; exclude test failures from KPIs.
+3. Resolve Google Cloud account eligibility without making a false commercial-use
+   declaration. Verify the exported sessions/ANR tables, execute the SQL and then
+   configure a supported recurring aggregation. Until then, ANR-rate automation is
+   **not operational**. No paid plan or billing upgrade has been enabled.
+
+These cloud definition changes do not require rebuilding the v65 APK.
 
 Team project: `notouch-team-17`, Android package: `dev.gazedot`.
 Console: https://console.firebase.google.com/project/notouch-team-17/overview
