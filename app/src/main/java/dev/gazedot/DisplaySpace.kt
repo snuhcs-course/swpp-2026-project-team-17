@@ -15,4 +15,15 @@ internal object DisplaySpace {
         manager.defaultDisplay.getRealSize(size)
         return Rect(0, 0, size.x, size.y)
     }
+
+    @Suppress("DEPRECATION")
+    fun navigationBarBottomInset(context: Context): Int {
+        val manager = context.getSystemService(WindowManager::class.java)
+        if (Build.VERSION.SDK_INT >= 30) {
+            return manager.maximumWindowMetrics.windowInsets
+                .getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars()).bottom
+        }
+        val id = context.resources.getIdentifier("navigation_bar_height", "dimen", "android")
+        return if (id == 0) 0 else context.resources.getDimensionPixelSize(id)
+    }
 }

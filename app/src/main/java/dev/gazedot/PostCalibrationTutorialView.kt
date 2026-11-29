@@ -75,6 +75,8 @@ internal class PostCalibrationTutorialView(
     }
 
     init {
+        scrolling.setBottomBand(BottomScrollBand.forDisplay(
+            displayHeight, DisplaySpace.navigationBarBottomInset(context), resources.displayMetrics.density))
         setBackgroundColor(Color.WHITE)
         addView(logo, LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
         addView(column, LayoutParams(-1, -2, Gravity.CENTER))
@@ -307,7 +309,7 @@ internal class PostCalibrationTutorialView(
             Step.SCROLL -> {
                 practice = ScrollPractice()
                 text("이제 시선으로 화면을 스크롤해 볼까요?", 23)
-                text("화면 위·아래 가장자리 안쪽을 바라보면 얇은 바가 나타납니다. 바에 시선을 유지하면 스크롤됩니다.", 18)
+                text("화면 위쪽 가장자리와 아래쪽 내비게이션 바 바로 위를 바라보면 얇은 바가 나타납니다. 바에 시선을 유지하면 스크롤됩니다.", 18)
                 text("바의 진행 표시가 차면 스크롤됩니다. 시선을 가운데로 옮기면 추가 스크롤이 멈춥니다.", 16, 500)
                 text("위·아래로 한 번씩 스크롤하면 완료됩니다.", 18)
                 text("윙크 없이 사용할 수 있어요", 16, 800)

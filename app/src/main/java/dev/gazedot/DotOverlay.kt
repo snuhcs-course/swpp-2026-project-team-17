@@ -47,7 +47,8 @@ class DotOverlay(context: Context) {
                     RectF(x-thickness,(displayBounds.height()*.1-viewOrigin[1]).toFloat(),
                         x+thickness,(displayBounds.height()*.9-viewOrigin[1]).toFloat())
                 } else {
-                    val screenY=if(it==ScrollDirection.UP) 4*d else displayBounds.height()-4*d
+                    val screenY=if(it==ScrollDirection.UP) 4*d else BottomScrollBand.forDisplay(
+                        displayBounds.height(), DisplaySpace.navigationBarBottomInset(context), d).centerPx.toFloat()
                     val y=(screenY-viewOrigin[1]).coerceIn(thickness,(height-thickness).coerceAtLeast(thickness))
                     RectF((displayBounds.width()*.1-viewOrigin[0]).toFloat(),y-thickness,
                         (displayBounds.width()*.9-viewOrigin[0]).toFloat(),y+thickness)
@@ -113,7 +114,8 @@ class DotOverlay(context: Context) {
         WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
         type,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
         PixelFormat.TRANSLUCENT,
     ).apply {
         gravity = Gravity.TOP or Gravity.START
@@ -122,11 +124,9 @@ class DotOverlay(context: Context) {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
         if (android.os.Build.VERSION.SDK_INT >= 30) {
-            // Keep full-display gaze coordinates aligned on the trusted accessibility
-            // overlay. The untrusted application-overlay fallback must avoid system bars.
-            setFitInsetsTypes(if (type == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
-                0 else WindowInsets.Type.systemBars())
-            setFitInsetsIgnoringVisibility(true)
+            // Gaze coordinates use full-display bounds; the overlay must include the
+            // system navigation area as in the original working implementation.
+            setFitInsetsTypes(0)
         }
     }
     fun show(position: Pair<Double, Double>?, progress: Float=0f, label: String="",

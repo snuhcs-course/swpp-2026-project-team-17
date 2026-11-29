@@ -19,6 +19,8 @@ class InteractionEngine(useBars:Boolean=false) {
     val scrollMode get() = scroll.enabled
     val progress get() = dwell.progress
     val pending get() = anchor != null
+
+    internal fun setBottomScrollBand(band: BottomScrollBand) = scroll.setBottomBand(band)
     private var anchor: Pair<Double, Double>? = null
     private var anchorKey: String? = null
     private var selectedPoint: Pair<Double, Double>? = null

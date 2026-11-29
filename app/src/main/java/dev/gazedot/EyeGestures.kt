@@ -131,6 +131,8 @@ class ScrollController(private val useBars:Boolean=false) {
     private var since = 0L
     private var lastScrollAt: Long? = null
 
+    internal fun setBottomBand(band: BottomScrollBand) = bars.setBottomBand(band)
+
     fun reset() {
         bars.reset(); enabled = false; previousAt = null; lastScrollAt = null; cancelPending()
     }

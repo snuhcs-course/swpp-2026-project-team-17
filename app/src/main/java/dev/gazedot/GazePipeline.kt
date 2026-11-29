@@ -37,6 +37,8 @@ class GazePipeline(private val trackingMaxAgeMs: Long = 500, private val actionM
     private var reopenedAt: Long? = null
     val pending get() = interaction.pending
 
+    internal fun setBottomScrollBand(band: BottomScrollBand) = interaction.setBottomScrollBand(band)
+
     fun cancelInteraction() = interaction.reset(preserveSelection = true)
     fun cancelPendingClick() = interaction.cancelClick()
     fun reset() {

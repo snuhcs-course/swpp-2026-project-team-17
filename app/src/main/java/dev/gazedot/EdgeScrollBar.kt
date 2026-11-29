@@ -1,5 +1,20 @@
 package dev.gazedot
 
+import kotlin.math.roundToInt
+
+internal data class BottomScrollBand(val startFraction: Double, val endFraction: Double, val centerPx: Int) {
+    companion object {
+        fun forDisplay(heightPx: Int, navigationInsetPx: Int, density: Float): BottomScrollBand {
+            val height = heightPx.coerceAtLeast(1)
+            val gap = (8 * density).roundToInt().coerceAtLeast(1)
+            val bottom = (height - navigationInsetPx.coerceAtLeast(0) - gap).coerceIn(1, height)
+            val bandHeight = (48 * density).roundToInt().coerceAtLeast(1).coerceAtMost(bottom)
+            val top = bottom - bandHeight
+            return BottomScrollBand(top.toDouble() / height, bottom.toDouble() / height, top + bandHeight / 2)
+        }
+    }
+}
+
 /** Thin visible strip with a wider gaze hit region. No motion survives invalid input. */
 class EdgeScrollBar {
     var direction:ScrollDirection?=null; private set
@@ -10,6 +25,12 @@ class EdgeScrollBar {
     private var lastAt=0L
     private var lastInside=0L
     private var lastScroll=0L
+    private var downStart=.94
+    private var downEnd=1.0
+    internal fun setBottomBand(band: BottomScrollBand) {
+        downStart = band.startFraction
+        downEnd = band.endFraction
+    }
     fun reset(){direction=null;candidate=null;ownsInput=false;progress=0f;lastAt=0;lastScroll=0}
     fun update(at:Long,now:Long,eye:EyeState,p:Pair<Double,Double>?):ScrollDirection? {
         if(at<=lastAt || now-at !in 0..500 || eye!=EyeState.OPEN || p==null) { reset();return null }
@@ -17,7 +38,7 @@ class EdgeScrollBar {
         lastAt=at
         val next=when {
             p.first in .1.. .9 && p.second in 0.0.. .06 -> ScrollDirection.UP
-            p.first in .1.. .9 && p.second in .94.. 1.0 -> ScrollDirection.DOWN
+            p.first in .1.. .9 && p.second >= downStart && p.second <= downEnd -> ScrollDirection.DOWN
             p.second in .1.. .9 && p.first in 0.0.. .06 -> ScrollDirection.LEFT
             p.second in .1.. .9 && p.first in .94.. 1.0 -> ScrollDirection.RIGHT
             else -> null // corners deliberately have no competing directions

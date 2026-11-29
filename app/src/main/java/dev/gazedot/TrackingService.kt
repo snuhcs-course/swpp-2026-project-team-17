@@ -145,6 +145,9 @@ class TrackingService : LifecycleService() {
                     updateNotification()
                 }
             }
+            val display = DisplaySpace.bounds(this)
+            pipeline.setBottomScrollBand(BottomScrollBand.forDisplay(
+                display.height(), DisplaySpace.navigationBarBottomInset(this), resources.displayMetrics.density))
             overlay = DotOverlay(this)
             TrackerState.raiseGazeOverlay = { if (!closing) runCatching { overlay?.raiseDot() }; Unit }
             overlayOwner = ControlAccessibilityService.instance
