@@ -28,6 +28,20 @@ class NativeWritingPanelTest {
         assertEquals(588, multiline.top + multiline.height)
         assertNull(NativePanelPlacement.aboveEditor(900, 140, 28, 300, 12, 120))
     }
+    @Test fun panelAlwaysOpensWhenSpaceAboveEditorIsTight() {
+        // Plenty of room above: same as aboveEditor.
+        assertEquals(NativePanelPlacement.aboveEditor(900, 820, 28, 300, 12, 120),
+            NativePanelPlacement.anywhere(900, 820, 870, 28, 300, 12, 120))
+        // Editor near the top (e.g. a recipient field): use the space between editor and keyboard.
+        val below = NativePanelPlacement.anywhere(900, 100, 140, 28, 300, 12, 120)
+        assertEquals(152, below.top); assertEquals(300, below.height)
+        // Both gaps small: shrink into the larger one without covering editor or keyboard.
+        val shrunk = NativePanelPlacement.anywhere(400, 120, 320, 28, 300, 12, 120)
+        assertEquals(68, shrunk.height); assertEquals(108, shrunk.top + shrunk.height)
+        // No gap at all: still opens below the status bar and above the keyboard.
+        val forced = NativePanelPlacement.anywhere(400, 40, 395, 28, 300, 12, 120)
+        assertEquals(40, forced.top); assertTrue(forced.top + forced.height <= 388)
+    }
     @Test fun wordCandidateReplacesOnlyTheUnfinishedLastWord() {
         val editor = EditorSnapshot("com.samsung.android.messaging", 1, 99, "오늘 안ㄴ", 5, 5)
         val candidate = PredictionInput(8, editor.text).candidates(listOf("안녕"), "").single()

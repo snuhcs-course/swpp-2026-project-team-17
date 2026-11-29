@@ -17,7 +17,6 @@ import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Toast
 
 /** A non-focusable companion above the real editor/IME. Typing stays in the messaging app. */
 internal class NativeWritingPanel(
@@ -45,12 +44,9 @@ internal class NativeWritingPanel(
     private val scroll = ScrollView(service).apply { addView(content); isFillViewport = false }
     private val status = text("", 13f)
     private val candidates = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
-    private val settings = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
-    private val settingsButton: Button
     private val closeButton: Button
     private val tabs = row()
     private var phrasesSelected = false
-    private var settingsOpen = false
     private var loadingPolicy = false
     private var notice: String? = null
     private var noticeUntil = 0L
@@ -82,22 +78,19 @@ internal class NativeWritingPanel(
 
     init {
         // Previous builds persisted candidate results. No saved-text or recovery flow remains.
-        prefs.edit().remove("pending").apply()
-        val header = row()
-        settingsButton = button("settings", "예측 설정", header) { toggleSettings() }
+        // Online prediction is always on now; drop the old opt-in record.
+        prefs.edit().remove("pending").remove("consent").apply()
+        val header = row().apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
         closeButton = button("close", "닫기", header) { close() }
         closeButton.layoutParams = LinearLayout.LayoutParams(dp(if (service.resources.configuration.fontScale >= 1.3f) 96 else 72), -2)
         panel.addView(header)
         button("tab:candidates", "예측 후보", tabs) { selectTab(false) }
         button("tab:phrases", "자주 쓰는 문장", tabs) { selectTab(true) }
         content.addView(tabs)
-        content.addView(settings)
         content.addView(status)
         content.addView(candidates)
         panel.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        settings.visibility = View.GONE
         updateTabs()
-        renderSettings()
     }
 
     private fun dp(n: Int) = RecoveryUi.dp(service, n)
@@ -139,7 +132,7 @@ internal class NativeWritingPanel(
         TrackerState.raiseGazeOverlay?.invoke()
         TrackerState.observe(observer)
         main.post(heartbeat)
-        loadSavedConsent()
+        startPredictions()
         return true
     }
 
@@ -152,75 +145,19 @@ internal class NativeWritingPanel(
     }
 
     private fun selectTab(phrases: Boolean) {
-        phrasesSelected = phrases; settingsOpen = false; settings.visibility = View.GONE
+        phrasesSelected = phrases
         notice = null; dwell.screenChanged(); updateTabs()
         displayed = emptyList(); candidates.removeAllViews()
         scroll.scrollTo(0, 0); renderCandidates(); position()
     }
 
-    private fun consentKey(policy: PredictionPolicy) = "native-editor-v1|${BuildConfig.PREDICTION_SERVER_URL}|${policy.id}"
-    private fun loadSavedConsent() {
-        if (!predictions.configured || prefs.getString("consent", "").isNullOrBlank()) return
+    private fun startPredictions() {
         loadingPolicy = true
-        predictions.loadPolicy { policy ->
-            if (closed) return@loadPolicy
+        predictions.start {
+            if (closed) return@start
             loadingPolicy = false
-            if (policy != null && prefs.getString("consent", "") == consentKey(policy)) {
-                predictions.enable(policy); submitInput()
-            }
-            renderCandidates(); renderSettings()
+            submitInput(); renderCandidates(); position()
         }
-    }
-
-    private fun toggleSettings() {
-        settingsOpen = !settingsOpen
-        settings.visibility = if (settingsOpen) View.VISIBLE else View.GONE
-        scroll.scrollTo(0, 0)
-        if (settingsOpen && predictions.configured && predictions.policy == null && !loadingPolicy) {
-            loadingPolicy = true
-            predictions.loadPolicy {
-                if (closed) return@loadPolicy
-                loadingPolicy = false; renderSettings(); renderCandidates(); position()
-            }
-        }
-        renderSettings(); position()
-    }
-
-    private fun renderSettings() {
-        settingsButton.text = if (service.resources.configuration.fontScale >= 1.3f) "예측 설정"
-            else if (predictions.active) "예측 설정 · 켜짐" else "예측 설정 · 꺼짐"
-        settingsButton.contentDescription = "온라인 예측 설정, " + if (predictions.active) "켜짐" else "꺼짐"
-        settings.removeAllViews()
-        buttons.keys.filter { it.startsWith("setting:") }.toList().forEach(buttons::remove)
-        if (!settingsOpen) return
-        val policy = predictions.policy
-        when {
-            !predictions.configured -> settings.addView(text("예측 서버가 설정되지 않았어요. 키보드와 자주 쓰는 문장은 사용할 수 있어요.", 14f))
-            loadingPolicy -> settings.addView(text("온라인 예측 설정을 불러오는 중…", 14f))
-            policy == null -> {
-                settings.addView(text(predictions.message, 14f))
-                val retry = row()
-                button("setting:retry", "다시 불러오기", retry) { settingsOpen = false; toggleSettings() }
-                settings.addView(retry)
-            }
-            else -> {
-                settings.addView(text("선택한 메시지 입력칸의 작성 내용만 ${policy.provider}에 전송합니다. 대화 내역은 보내지 않습니다.\n모델: ${policy.model}\n${policy.notice}", 14f))
-                val actions = row()
-                if (predictions.active) button("setting:disable", "온라인 예측 끄기", actions) {
-                    prefs.edit().remove("consent").apply(); predictions.stop()
-                    renderSettings(); renderCandidates(); position()
-                } else button("setting:allow", "동의하고 예측 켜기", actions) {
-                    if (prefs.edit().putString("consent", consentKey(policy)).commit()) {
-                        predictions.enable(policy); submitInput()
-                        renderSettings(); renderCandidates(); position()
-                    } else showNotice("설정을 저장하지 못했어요. 다시 시도해 주세요.")
-                }
-                settings.addView(actions)
-            }
-        }
-        val fold = row()
-        button("setting:fold", "설정 접기", fold) { toggleSettings() }
-        settings.addView(fold)
     }
 
     private fun showNotice(message: String) {
@@ -250,7 +187,7 @@ internal class NativeWritingPanel(
             target.invalid -> "메시지 입력칸에서 결과를 확인한 뒤 다시 열어 주세요."
             phrasesSelected -> ""
             !last.validSelection || last.start != last.text.length || last.end != last.text.length -> "문장 끝에 커서를 두면 후보가 표시됩니다."
-            !predictions.active -> "온라인 예측을 켜면 단어와 이어쓰기를 추천합니다."
+            !predictions.active -> predictions.message
             last.text.isEmpty() -> "키보드로 내용을 입력해 주세요."
             else -> predictions.message
         }
@@ -344,7 +281,8 @@ internal class NativeWritingPanel(
         } finally { windows.forEach { it.recycle() } }
         if (keyboard == null) { close(); return }
         val screen = DisplaySpace.bounds(service)
-        val editorTop = target.protectedBounds(keyboard.top).top
+        val editorBounds = target.protectedBounds(keyboard.top)
+        val editorTop = editorBounds.top
         val topInset = if (android.os.Build.VERSION.SDK_INT >= 30)
             manager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.systemBars()).top
             else dp(24)
@@ -356,11 +294,9 @@ internal class NativeWritingPanel(
         panel.getChildAt(0).measure(headerWidth, unlimited)
         val fixedHeight = panel.getChildAt(0).measuredHeight + dp(16)
         val desired = (content.measuredHeight + fixedHeight).coerceAtMost(dp(380).coerceAtLeast(fixedHeight + dp(64)))
-        val placement = NativePanelPlacement.aboveEditor(keyboard.top, editorTop, topInset,
-            desired, dp(12), fixedHeight + dp(48)) ?: run {
-            Toast.makeText(service, "입력칸 위 공간이 부족해요. 키보드 안내를 닫은 뒤 다시 열어 주세요.", Toast.LENGTH_LONG).show()
-            close(); return
-        }
+        // Always open: shrink or move the panel when the space above the editor is tight.
+        val placement = NativePanelPlacement.anywhere(keyboard.top, editorTop, editorBounds.bottom, topInset,
+            desired, dp(12), fixedHeight + dp(48))
         val height = placement.height
         val params = panel.layoutParams as WindowManager.LayoutParams
         val windowY = placement.top - windowOffsetY
@@ -381,7 +317,7 @@ internal class NativeWritingPanel(
             panel.visibility = View.INVISIBLE
             return
         }
-        panel.visibility = if (panel.height == height && actual[1] + height <= editorTop - dp(12)) View.VISIBLE else View.INVISIBLE
+        panel.visibility = if (panel.height == height && actual[1] == placement.top) View.VISIBLE else View.INVISIBLE
     }
 
     private fun screenBounds(view: View): Rect? {

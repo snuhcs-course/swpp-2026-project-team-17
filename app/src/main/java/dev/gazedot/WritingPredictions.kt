@@ -9,9 +9,9 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import javax.net.ssl.HttpsURLConnection
 
-internal data class PredictionPolicy(val id: String, val provider: String, val model: String, val notice: String)
+internal data class PredictionPolicy(val id: String)
 
-/** Only the NoTouch draft and opaque request metadata leave the device. No default provider/model. */
+/** Always-on online prediction. Only the NoTouch draft and opaque request metadata leave the device. */
 internal class WritingPredictions(private val changed: () -> Unit) {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -19,9 +19,10 @@ internal class WritingPredictions(private val changed: () -> Unit) {
     private val gate = PredictionGate()
     @Volatile private var generation = 0L
     @Volatile private var connection: HttpsURLConnection? = null
+    private var ready: () -> Unit = {}
     var policy: PredictionPolicy? = null; private set
     @Volatile var active = false; private set
-    var message = "온라인 예측 설정 전 · 직접 입력을 사용할 수 있어요"; private set
+    var message = "온라인 예측을 준비하는 중…"; private set
     val candidates get() = gate.displayed
     private val endpoint = BuildConfig.PREDICTION_SERVER_URL.trim().trimEnd('/')
     val configured get() = endpoint.startsWith("https://") && runCatching { URL(endpoint).userInfo == null }.getOrDefault(false)
@@ -50,27 +51,29 @@ internal class WritingPredictions(private val changed: () -> Unit) {
         }
     }
 
-    fun loadPolicy(result: (PredictionPolicy?) -> Unit) {
+    /** Loads the server policy and turns prediction on as soon as it is available. [onReady] runs on the main thread. */
+    fun start(onReady: () -> Unit) {
         stop()
-        if (!configured) { message = "AI 연결 주소가 아직 설정되지 않았어요. 직접 입력은 계속할 수 있어요."; changed(); result(null); return }
+        ready = onReady
+        if (!configured) { message = "AI 연결 주소가 아직 설정되지 않았어요. 직접 입력은 계속할 수 있어요."; changed(); onReady(); return }
+        message = "온라인 예측을 준비하는 중…"; changed()
         val ticket = generation
         worker.execute {
             val policy = runCatching {
                 val json = request("/v2/config")
                 check(json.getBoolean("enabled"))
-                PredictionPolicy(json.getString("policy_id"), json.getString("provider"), json.getString("model"), json.getString("notice"))
-                    .also { check(it.id.isNotBlank() && it.provider.isNotBlank() && it.model.isNotBlank()) }
+                PredictionPolicy(json.getString("policy_id")).also { check(it.id.isNotBlank()) }
             }.getOrNull()
             main.post {
                 if (ticket != generation) return@post
                 this.policy = policy
-                message = if (policy == null) "AI 설정이 준비되지 않았거나 연결할 수 없어요. 직접 입력을 계속해 주세요." else "온라인 예측 사용 여부를 선택해 주세요"
-                changed(); result(policy)
+                active = policy != null
+                message = if (policy == null) "AI 설정이 준비되지 않았거나 연결할 수 없어요. 직접 입력을 계속해 주세요." else "온라인 예측 사용 중"
+                changed(); ready()
             }
         }
     }
 
-    fun enable(policy: PredictionPolicy) { this.policy = policy; active = true; message = "온라인 예측 사용 중" }
     fun input(input: PredictionInput) {
         generation++; main.removeCallbacksAndMessages(null); connection?.disconnect()
         gate.input(input.version)
@@ -99,8 +102,8 @@ internal class WritingPredictions(private val changed: () -> Unit) {
                     main.removeCallbacks(timeout)
                     if (ticket != generation || !active) return@post
                     if ((outcome.exceptionOrNull() as? PredictionFailure)?.code == 412) {
-                        active = false
-                        message = "예측 제공자 설정이 바뀌었어요. 온라인 예측 설정에서 안내를 다시 확인해 주세요."
+                        // Server policy changed: fetch the new one and resume automatically.
+                        start(ready); return@post
                     } else if ((outcome.exceptionOrNull() as? PredictionFailure)?.code == 429) {
                         message = "AI 사용량 한도에 도달했어요. 직접 입력을 계속할 수 있어요."
                     } else if ((outcome.exceptionOrNull() as? PredictionFailure)?.code == 401) {
