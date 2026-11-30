@@ -71,10 +71,15 @@ class GazePipeline(private val trackingMaxAgeMs: Long = 500, private val actionM
         lastTimestamp = timestampMs
         if (observation.state == EyeState.LOST) {
             closureAt = null; reopenedAt = null
-        } else if (observation.state != EyeState.OPEN) {
+        } else if (observation.state == EyeState.CLOSED || observation.state == EyeState.LEFT_WINK ||
+            observation.state == EyeState.RIGHT_WINK) {
             if (closureAt == null) closureAt = timestampMs
             reopenedAt = null
-        } else if (closureAt != null && reopenedAt == null) reopenedAt = timestampMs
+        } else if (observation.state == EyeState.OPEN && closureAt != null && reopenedAt == null) {
+            reopenedAt = timestampMs
+        }
+        // UNCERTAIN rejects only this observation. It is not evidence of a blink:
+        // restarting blink settling for it can starve every subsequent OPEN frame.
         val settling = observation.state == EyeState.OPEN && reopenedAt?.let { timestampMs-it < 150 } == true
         val held = closureAt != null && timestampMs-closureAt!! <= 1200
         if (observation.state == EyeState.OPEN && !settling) { closureAt=null; reopenedAt=null }
