@@ -63,4 +63,12 @@ class NavigationRegionsTest {
         cache.clear(); frame(2002,1200)
         assertEquals(4,loads)
     }
+
+    @Test fun systemActionsFollowObservedOrderIncludingSwappedBackAndRecents() {
+        val back=1; val home=2; val recents=3
+        assertEquals(listOf(back,home,recents),orderedSystemNavigation(mapOf(back to 100f,home to 500f,recents to 900f)).map { it.second })
+        assertEquals(listOf(recents,home,back),orderedSystemNavigation(mapOf(back to 900f,home to 500f,recents to 100f)).map { it.second })
+        assertTrue(orderedSystemNavigation(mapOf(home to 500f)).isEmpty())
+        assertTrue(orderedSystemNavigation(mapOf(back to 100f,home to 100f,recents to 900f)).isEmpty())
+    }
 }

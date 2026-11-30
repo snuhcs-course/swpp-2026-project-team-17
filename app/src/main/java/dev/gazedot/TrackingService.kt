@@ -27,7 +27,7 @@ class TrackingService : LifecycleService() {
     private val naturalEyes = NaturalEyeBaseline()
     private val pipeline = GazePipeline(500,500,useBars=true)
     private lateinit var voice: VoiceInput
-    @Volatile private var trackingEpoch = 0L
+    private val frameEpochs = TrackingEpochs()
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val frameDelivery = LatestFrameDelivery({ main.post(it); Unit }, { main.removeCallbacks(it) })
@@ -129,7 +129,8 @@ class TrackingService : LifecycleService() {
             voice = VoiceInput(this)
             TrackerState.cancelPendingClick = { pipeline.cancelPendingClick() }
             TrackerState.cancelActions = {
-                trackingEpoch++
+                // Window changes invalidate actions, not the camera estimate.
+                frameEpochs.cancelActions()
                 pipeline.cancelInteraction()
                 TrackerState.localDwellProgress = 0f
                 TrackerState.localScrollMode = false
@@ -231,7 +232,7 @@ class TrackingService : LifecycleService() {
         var raw: Bitmap? = null; var upright: Bitmap? = null
         var sharedImage: MPImage? = null
         var stage = "카메라 영상 변환"
-        val epoch = trackingEpoch
+        val epoch = frameEpochs.capture()
         try {
             val now = SystemClock.uptimeMillis()
             if (closing || now - lastFrame < 33) return
@@ -257,7 +258,7 @@ class TrackingService : LifecycleService() {
             } ?: EyeObservation(EyeState.LOST, null, 0.0, 0.0)
             val observation = landmarkObservation
             frameDelivery.submit(observation.state == EyeState.OPEN) {
-                if (closing || epoch != trackingEpoch || cameraFault != null) return@submit
+                if (closing || !frameEpochs.acceptsFrame(epoch) || cameraFault != null) return@submit
                 val at = SystemClock.uptimeMillis()
                 TrackerState.eyeProfile = eyeProfile
                 GazeTrace.record(now,at-now,observation.state,observation.features,TrackerState.model)
@@ -289,7 +290,7 @@ class TrackingService : LifecycleService() {
                 TrackerState.eyeState = observation.state
                 TrackerState.faceFrame = face
                 val model = TrackerState.model
-                val enabled = TrackerState.externalActionsAllowed() &&
+                val enabled = frameEpochs.acceptsActions(epoch) && TrackerState.externalActionsAllowed() &&
                     !TrackerState.speaking && ControlAccessibilityService.instance != null
                 val sample = pipeline.process(now, at, observation, model, enabled,
                     ControlAccessibilityService.instance?.let { service -> { p -> service.dwellTargetKey(p) } })
@@ -306,14 +307,14 @@ class TrackingService : LifecycleService() {
                 TrackerState.publishSample(sample, message)
                 updateHelp(at)
                 // Publishing can navigate, pause, or start calibration. Recheck before dispatch.
-                if (!closing && epoch == trackingEpoch && TrackerState.externalActionsAllowed())
+                if (!closing && frameEpochs.acceptsFrame(epoch) && frameEpochs.acceptsActions(epoch) && TrackerState.externalActionsAllowed())
                     sample.actions.forEach(::perform)
                 renderOverlay(at)
             }
         } catch (e: Exception) {
             val detail="$stage · ${e.javaClass.simpleName}: ${e.message.orEmpty().take(400)}"
             android.util.Log.e("NoTouchFrame",detail,e)
-            main.post { if (!closing && epoch == trackingEpoch) {
+            main.post { if (!closing && frameEpochs.acceptsFrame(epoch)) {
                 NoTouchTelemetry.event("frame_error",mapOf("error_type" to e.javaClass.simpleName))
                 TrackerState.inferenceStatus=detail
                 getSharedPreferences("personal",MODE_PRIVATE).edit().putString("last_frame_error",detail).apply()
@@ -475,7 +476,7 @@ class TrackingService : LifecycleService() {
     }
 
     private fun resetTracking() {
-        trackingEpoch++
+        frameEpochs.resetTracking()
         pipeline.reset()
         TrackerState.clearCoordinates()
         if (::voice.isInitialized) voice.cancel()

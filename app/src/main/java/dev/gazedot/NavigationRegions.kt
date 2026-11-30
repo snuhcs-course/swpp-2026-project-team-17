@@ -33,3 +33,9 @@ internal class NavigationRegionsCache {
         return cached!!
     }
 }
+
+/** Only a complete, unambiguous observed button row may authorize global actions. */
+internal fun orderedSystemNavigation(buttons: Map<Int, Float>): List<Pair<Float, Int>> {
+    if (buttons.size != 3 || buttons.values.any { !it.isFinite() } || buttons.values.toSet().size != 3) return emptyList()
+    return buttons.map { it.value to it.key }.sortedBy { it.first }
+}

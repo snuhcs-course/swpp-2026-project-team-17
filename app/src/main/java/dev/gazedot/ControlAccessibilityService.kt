@@ -15,6 +15,8 @@ class ControlAccessibilityService : AccessibilityService() {
     private var busy=false
     private var navigationTargetActive = false
     private val navigationRegions = NavigationRegionsCache()
+    private var systemNavigation = emptyList<Pair<Float, Int>>()
+    private var systemNavigationAt = -1000L
     private val handler=Handler(Looper.getMainLooper())
     override fun onServiceConnected() {
         instance=this
@@ -110,6 +112,8 @@ class ControlAccessibilityService : AccessibilityService() {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         navigationRegions.clear()
+        systemNavigationAt = -1000L
+        systemNavigation = emptyList()
         navigationTargetActive = false
     }
     private fun navigationTarget(x: Double, y: Double,
@@ -117,15 +121,63 @@ class ControlAccessibilityService : AccessibilityService() {
         val regions = navigationRegions.get(android.os.SystemClock.uptimeMillis(), bounds.width(), bounds.height()) {
             val modeId = resources.getIdentifier("config_navBarInteractionMode", "integer", "android")
             // Do not convert a gesture handle or two-button mode into three buttons.
-            val threeButtons = modeId != 0 && runCatching { resources.getInteger(modeId) == 0 }.getOrDefault(false)
+            val threeButtons = (modeId != 0 && runCatching { resources.getInteger(modeId) == 0 }.getOrDefault(false)) ||
+                (y >= bounds.height()*.9 && navigationAction(0) != null)
             NavigationRegions(bounds.width(), bounds.height(),
                 DisplaySpace.navigationBarBottomInset(this), threeButtons)
         }
         return regions.target(x,y)
     }
+    /** Resolve actual System UI order; Samsung can swap back and recents. */
+    @Suppress("DEPRECATION")
+    private fun navigationAction(column: Int): Int? {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now-systemNavigationAt >= 1000) {
+            systemNavigationAt = now
+            val found = mutableMapOf<Int, Float>()
+            val bounds = DisplaySpace.bounds(this)
+            val top = bounds.height()-DisplaySpace.navigationBarBottomInset(this)
+            val visible = windows
+            var visits = 0
+            fun visit(node: AccessibilityNodeInfo, depth: Int) {
+                if (++visits > 100 || depth > 12 || !node.isVisibleToUser) return
+                val rect = android.graphics.Rect().also { node.getBoundsInScreen(it) }
+                val action = when (node.viewIdResourceName?.substringAfterLast('/')) {
+                    "back" -> GLOBAL_ACTION_BACK
+                    "home" -> GLOBAL_ACTION_HOME
+                    "recent_apps", "recents" -> GLOBAL_ACTION_RECENTS
+                    else -> null
+                }
+                if (action != null && node.isEnabled && rect.width()>0 && rect.height()>0 &&
+                    rect.centerY() >= top && rect.centerY() < bounds.height()) found[action]=rect.exactCenterX()
+                for (i in 0 until node.childCount) {
+                    val child=node.getChild(i) ?: continue
+                    try { visit(child,depth+1) } finally { child.recycle() }
+                }
+            }
+            try {
+                for (window in visible) {
+                    if (window.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM) continue
+                    val root=window.root ?: continue
+                    try {
+                        if (root.packageName?.toString()=="com.android.systemui") visit(root,0)
+                    } finally { root.recycle() }
+                }
+            } finally { visible.forEach { it.recycle() } }
+            systemNavigation = orderedSystemNavigation(found)
+        }
+        return systemNavigation.getOrNull(column)?.second
+    }
     fun tap(x: Float, y: Float): Boolean {
         if(!allowed() || busy) { NoTouchTelemetry.event("control_result",mapOf("action" to "click","result" to "blocked")); return false }
         val navigation = navigationTarget(x.toDouble(),y.toDouble())
+        val action = navigation?.let { navigationAction(it.column) }
+        if (action != null) {
+            val ok = performGlobalAction(action)
+            NoTouchTelemetry.event("control_result",mapOf("action" to "navigation", "direction" to action.toString(),
+                "result" to if(ok) "accepted" else "rejected"))
+            return ok
+        }
         return gesture(Path().apply { moveTo(navigation?.x ?: x,navigation?.y ?: y) },80,"click")
     }
     fun scroll(direction: ScrollDirection, width: Int, height: Int): Boolean {
