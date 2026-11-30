@@ -25,7 +25,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
-/** Calibration success → dwell click → edge-bar scrolling → completion. */
+/** Calibration success → dwell click → wink-controlled scrolling → completion. */
 @SuppressLint("ViewConstructor")
 internal class PostCalibrationTutorialView(
     context: Context,
@@ -45,7 +45,7 @@ internal class PostCalibrationTutorialView(
     private val dwell = TutorialDwell()
     private val exitDwell = TutorialDwell()
     private val retryGesture = EyeGestureDetector()
-    private val scrolling = ScrollController(useBars=true)
+    private val scrolling = ScrollController()
     private var practice = ScrollPractice()
     private val ink = Color.rgb(17, 18, 70)
     private val font = resources.getFont(R.font.geologica)
@@ -75,8 +75,6 @@ internal class PostCalibrationTutorialView(
     }
 
     init {
-        scrolling.setBottomBand(BottomScrollBand.forDisplay(
-            displayHeight, DisplaySpace.navigationBarBottomInset(context), resources.displayMetrics.density))
         setBackgroundColor(Color.WHITE)
         addView(logo, LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
         addView(column, LayoutParams(-1, -2, Gravity.CENTER))
@@ -159,7 +157,7 @@ internal class PostCalibrationTutorialView(
             if (result.modeChanged == false) { animation?.cancel(); animation = null }
             result.direction?.let(::animateScroll)
             updateScrollStatus()
-            if ((practice.up && practice.down)) finishTutorial()
+            if (practice.complete(scrolling.enabled)) finishTutorial()
             return
         }
         if (retryGesture.update(sample.timestampMs, eye) == EyeGesture.DOUBLE_BLINK) {
@@ -210,7 +208,7 @@ internal class PostCalibrationTutorialView(
                     animation = null
                     if (!closed && step == Step.SCROLL) {
                         updateScrollStatus()
-                        if ((practice.up && practice.down)) finishTutorial()
+                        if (practice.complete(scrolling.enabled)) finishTutorial()
                     }
                 }
             })
@@ -224,7 +222,8 @@ internal class PostCalibrationTutorialView(
     }
 
     private fun updateScrollStatus() {
-        scrollStatus?.text="위쪽 바 ${if(practice.up) "✓" else "○"} · 아래쪽 바 ${if(practice.down) "✓" else "○"}\n바를 바라보면 이동 · 가운데를 보면 정지"
+        scrollStatus?.text = "스크롤 모드 ${if (scrolling.enabled) "켜짐 · 파란 커서" else "꺼짐 · 빨간 커서"}\n" +
+            if (practice.allDirections) "윙크로 모드를 끄면 완료됩니다." else "위·아래·왼쪽·오른쪽으로 한 번씩 스크롤해 보세요."
         updateScrollBadges()
     }
 
@@ -309,10 +308,7 @@ internal class PostCalibrationTutorialView(
             Step.SCROLL -> {
                 practice = ScrollPractice()
                 text("이제 시선으로 화면을 스크롤해 볼까요?", 23)
-                text("화면 위쪽 가장자리와 아래쪽 내비게이션 바 바로 위를 바라보면 얇은 바가 나타납니다. 바에 시선을 유지하면 스크롤됩니다.", 18)
-                text("바의 진행 표시가 차면 스크롤됩니다. 시선을 가운데로 옮기면 추가 스크롤이 멈춥니다.", 16, 500)
-                text("위·아래로 한 번씩 스크롤하면 완료됩니다.", 18)
-                text("위쪽 바: 위로 · 아래쪽 바: 아래로 · 중앙: 정지", 14, 500)
+                text("한쪽 눈을 깜빡여 스크롤 모드를 켜세요.\n원하는 방향을 바라보면 스크롤돼요.", 18, 500)
                 scrollStatus = text("", 15, 500)
                 column.addView(scrollBadge(ScrollDirection.UP), LinearLayout.LayoutParams(-1, -2))
                 val frame = FrameLayout(context).apply { tag = "scroll-demo"; setBackgroundColor(Color.rgb(245, 247, 251)) }
@@ -338,6 +334,15 @@ internal class PostCalibrationTutorialView(
                 frame.addView(horizontal, LayoutParams(-1, -1))
                 column.addView(frame, LinearLayout.LayoutParams(-1, 190))
                 column.addView(scrollBadge(ScrollDirection.DOWN), LinearLayout.LayoutParams(-1, -2))
+                val horizontalBadges = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    tag = "scroll-badges"
+                    addView(scrollBadge(ScrollDirection.LEFT), LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(scrollBadge(ScrollDirection.RIGHT), LinearLayout.LayoutParams(0, -2, 1f))
+                }
+                column.addView(horizontalBadges, LinearLayout.LayoutParams(-1, -2))
+                text("위·아래·왼쪽·오른쪽 1/3: 해당 방향\n중앙: 정지", 14, 500)
+                text("연습 후 한쪽 눈을 다시 깜빡여\n스크롤 모드를 끄세요.", 18, 500)
                 scrollPanel = panel
                 horizontalPanel = horizontal
                 panel.post {
