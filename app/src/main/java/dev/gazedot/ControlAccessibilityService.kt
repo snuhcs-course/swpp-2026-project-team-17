@@ -13,6 +13,7 @@ class ControlAccessibilityService : AccessibilityService() {
     private val applicationWindow = ApplicationWindowTracker()
     private var writing: WritingController? = null
     private var busy=false
+    private var navigationTargetActive = false
     private val handler=Handler(Looper.getMainLooper())
     override fun onServiceConnected() {
         instance=this
@@ -28,10 +29,11 @@ class ControlAccessibilityService : AccessibilityService() {
             // Scrolling can emit WINDOW_STATE_CHANGED without leaving the app/window.
             // Cancel stale clicks in that case, but keep the user's wink-selected mode.
             if (applicationWindow.changed(focusedApplicationWindow())) TrackerState.cancelActions?.invoke()
-            else TrackerState.cancelPendingClick?.invoke()
+            else if (!navigationTargetActive) TrackerState.cancelPendingClick?.invoke()
         } else if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
             event?.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
-            TrackerState.cancelPendingClick?.invoke()
+            // App content updates do not change the system navigation buttons.
+            if (!navigationTargetActive) TrackerState.cancelPendingClick?.invoke()
         }
     }
     @Suppress("DEPRECATION")
@@ -50,10 +52,15 @@ class ControlAccessibilityService : AccessibilityService() {
     /** Local identity only: labels/text are neither read nor sent to the cloud. */
     @Suppress("DEPRECATION")
     fun dwellTargetKey(point: Pair<Double, Double>): String? {
+        navigationTargetActive = false
         if (!allowed()) return null
         val bounds = DisplaySpace.bounds(this)
         val x = (point.first * bounds.width()).toInt()
         val y = (point.second * bounds.height()).toInt()
+        navigationTarget(x.toDouble(), y.toDouble())?.let {
+            navigationTargetActive = true
+            return it.key
+        }
         // The keyboard is a separate accessibility window, not a child of the message app.
         val visibleWindows = windows
         val keyboardRoot = try {
@@ -98,9 +105,18 @@ class ControlAccessibilityService : AccessibilityService() {
         handler.removeCallbacksAndMessages(null); super.onDestroy()
     }
     private fun allowed()=TrackerState.externalActionsAllowed() && !TrackerState.speaking
+    private fun navigationTarget(x: Double, y: Double): NavigationRegions.Target? {
+        val bounds = DisplaySpace.bounds(this)
+        val modeId = resources.getIdentifier("config_navBarInteractionMode", "integer", "android")
+        // Do not convert a gesture handle or two-button mode into three buttons.
+        val threeButtons = modeId != 0 && runCatching { resources.getInteger(modeId) == 0 }.getOrDefault(false)
+        return NavigationRegions(bounds.width(), bounds.height(),
+            DisplaySpace.navigationBarBottomInset(this), threeButtons).target(x,y)
+    }
     fun tap(x: Float, y: Float): Boolean {
         if(!allowed() || busy) { NoTouchTelemetry.event("control_result",mapOf("action" to "click","result" to "blocked")); return false }
-        return gesture(Path().apply { moveTo(x,y) },80,"click")
+        val navigation = navigationTarget(x.toDouble(),y.toDouble())
+        return gesture(Path().apply { moveTo(navigation?.x ?: x,navigation?.y ?: y) },80,"click")
     }
     fun scroll(direction: ScrollDirection, width: Int, height: Int): Boolean {
         if(!allowed() || busy) { NoTouchTelemetry.event("control_result",mapOf("action" to "scroll","result" to "blocked","direction" to direction.name)); return false }
