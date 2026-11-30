@@ -312,7 +312,6 @@ internal class PostCalibrationTutorialView(
                 text("화면 위쪽 가장자리와 아래쪽 내비게이션 바 바로 위를 바라보면 얇은 바가 나타납니다. 바에 시선을 유지하면 스크롤됩니다.", 18)
                 text("바의 진행 표시가 차면 스크롤됩니다. 시선을 가운데로 옮기면 추가 스크롤이 멈춥니다.", 16, 500)
                 text("위·아래로 한 번씩 스크롤하면 완료됩니다.", 18)
-                text("윙크 없이 사용할 수 있어요", 16, 800)
                 text("위쪽 바: 위로 · 아래쪽 바: 아래로 · 중앙: 정지", 14, 500)
                 scrollStatus = text("", 15, 500)
                 column.addView(scrollBadge(ScrollDirection.UP), LinearLayout.LayoutParams(-1, -2))
