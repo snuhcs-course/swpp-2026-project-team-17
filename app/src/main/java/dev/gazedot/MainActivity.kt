@@ -219,6 +219,9 @@ class MainActivity : ComponentActivity() {
         val logo = TextView(this).apply {
             text = "NoTouch"; textSize = sp(30f); setTextColor(ink); gravity = Gravity.CENTER
             style(this, 800)
+            if(BuildConfig.DEBUG) setOnLongClickListener {
+                startActivity(Intent(this@MainActivity,DeveloperSettingsActivity::class.java)); true
+            }
         }
         content.addView(logo, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(40) })
         status = TextView(this).apply {
