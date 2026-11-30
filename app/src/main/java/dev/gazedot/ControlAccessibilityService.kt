@@ -14,9 +14,11 @@ class ControlAccessibilityService : AccessibilityService() {
     private var writing: WritingController? = null
     private var busy=false
     private var navigationTargetActive = false
+    private val navigationRegions = NavigationRegionsCache()
     private val handler=Handler(Looper.getMainLooper())
     override fun onServiceConnected() {
         instance=this
+        navigationRegions.clear()
         writing?.close()
         writing = WritingController(this)
         busy = false
@@ -57,7 +59,7 @@ class ControlAccessibilityService : AccessibilityService() {
         val bounds = DisplaySpace.bounds(this)
         val x = (point.first * bounds.width()).toInt()
         val y = (point.second * bounds.height()).toInt()
-        navigationTarget(x.toDouble(), y.toDouble())?.let {
+        navigationTarget(x.toDouble(), y.toDouble(), bounds)?.let {
             navigationTargetActive = true
             return it.key
         }
@@ -105,13 +107,21 @@ class ControlAccessibilityService : AccessibilityService() {
         handler.removeCallbacksAndMessages(null); super.onDestroy()
     }
     private fun allowed()=TrackerState.externalActionsAllowed() && !TrackerState.speaking
-    private fun navigationTarget(x: Double, y: Double): NavigationRegions.Target? {
-        val bounds = DisplaySpace.bounds(this)
-        val modeId = resources.getIdentifier("config_navBarInteractionMode", "integer", "android")
-        // Do not convert a gesture handle or two-button mode into three buttons.
-        val threeButtons = modeId != 0 && runCatching { resources.getInteger(modeId) == 0 }.getOrDefault(false)
-        return NavigationRegions(bounds.width(), bounds.height(),
-            DisplaySpace.navigationBarBottomInset(this), threeButtons).target(x,y)
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        navigationRegions.clear()
+        navigationTargetActive = false
+    }
+    private fun navigationTarget(x: Double, y: Double,
+        bounds: android.graphics.Rect = DisplaySpace.bounds(this)): NavigationRegions.Target? {
+        val regions = navigationRegions.get(android.os.SystemClock.uptimeMillis(), bounds.width(), bounds.height()) {
+            val modeId = resources.getIdentifier("config_navBarInteractionMode", "integer", "android")
+            // Do not convert a gesture handle or two-button mode into three buttons.
+            val threeButtons = modeId != 0 && runCatching { resources.getInteger(modeId) == 0 }.getOrDefault(false)
+            NavigationRegions(bounds.width(), bounds.height(),
+                DisplaySpace.navigationBarBottomInset(this), threeButtons)
+        }
+        return regions.target(x,y)
     }
     fun tap(x: Float, y: Float): Boolean {
         if(!allowed() || busy) { NoTouchTelemetry.event("control_result",mapOf("action" to "click","result" to "blocked")); return false }

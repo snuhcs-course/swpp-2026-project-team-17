@@ -16,3 +16,20 @@ internal class NavigationRegions(private val width: Int, private val height: Int
         return Target(column, ((column+.5)*width/3).toFloat(), (height-inset/2.0).toFloat())
     }
 }
+
+/** Refresh system navigation configuration at most once a second, not per gaze frame. */
+internal class NavigationRegionsCache {
+    private var cached: NavigationRegions? = null
+    private var width = 0
+    private var height = 0
+    private var refreshedAt = Long.MIN_VALUE
+    fun clear() { cached = null }
+    fun get(now: Long, width: Int, height: Int, load: () -> NavigationRegions): NavigationRegions {
+        if (cached == null || this.width != width || this.height != height ||
+            now < refreshedAt || now-refreshedAt >= 1000) {
+            cached = load()
+            this.width = width; this.height = height; refreshedAt = now
+        }
+        return cached!!
+    }
+}

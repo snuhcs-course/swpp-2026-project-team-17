@@ -45,4 +45,22 @@ class NavigationRegionsTest {
         for(i in 1..19) assertFalse(frame(1800L+i*50,540.0).any { it is EyeAction.Click })
         assertTrue(frame(2800,540.0).any { it is EyeAction.Click })
     }
+
+    @Test fun repeatedFramesReuseConfigurationButSettingsAndDisplayChangesRefresh() {
+        val cache=NavigationRegionsCache()
+        var loads=0
+        var threeButtons=true
+        fun frame(t:Long,w:Int=1080)=cache.get(t,w,2400) {
+            loads++; NavigationRegions(w,2400,144,threeButtons)
+        }
+        for(t in 1000L..1999L step 16) assertNotNull(frame(t).target(500.0,2350.0))
+        assertEquals(1,loads)
+        threeButtons=false
+        assertNull(frame(2000).target(500.0,2350.0))
+        assertEquals(2,loads)
+        frame(2001,1200)
+        assertEquals(3,loads)
+        cache.clear(); frame(2002,1200)
+        assertEquals(4,loads)
+    }
 }
