@@ -45,9 +45,11 @@ object NoTouchTelemetry {
             crashes?.setCustomKey("trace_session",session)
         }
         event("telemetry_started")
+        AnrSessionTelemetry.setEnabled(context, enabled)
     }
     fun setEnabled(value: Boolean) {
         enabled = value
+        context?.let { AnrSessionTelemetry.setEnabled(it, value) }
         context?.getSharedPreferences("telemetry", Context.MODE_PRIVATE)?.edit()?.putBoolean("enabled",value)?.apply()
         window.reset(); lastPoint=-1; lastSummary=-1
         runCatching { analytics?.setAnalyticsCollectionEnabled(value) }

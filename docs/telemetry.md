@@ -1,5 +1,54 @@
 # NoTouch telemetry
 
+## v66: automatic ANR-termination aggregation without BigQuery
+
+Production endpoint: `https://notouch-server.vercel.app/v1/telemetry/sessions`.
+Dashboard: `https://notouch-server.vercel.app/telemetry.html` (private read token).
+No Google Cloud commercial-use declaration, BigQuery query, or paid-plan upgrade
+is required for this route. The existing relay and Redis store are reused.
+
+This measures **ANR-terminated process sessions / uploaded eligible process
+sessions**, grouped by session-start date (Asia/Seoul) and build, with a `<1%`
+observed target. It is NOT the broader Crashlytics/Play ANR rate. Android 11+
+`ApplicationExitInfo.REASON_ANR` is examined on the next launch; recovered ANRs,
+evicted OS history, offline/unuploaded sessions, and never-reopened apps can be
+missed. No data is unknown, never a successful 0%. Recent rates are provisional.
+
+The app keeps at most 128 session records from the last 30 days, off the UI thread.
+It uploads on startup and every 15 minutes while the process runs, with bounded
+network timeouts. Failed uploads retry on that interval or the next launch.
+The existing telemetry opt-out disables this path and clears its local ledger;
+it does not delete already uploaded data. OS exit information is associated with
+the original recorded PID/start interval and build, not the restarting build.
+Crashlytics' process-state summary is left untouched. Backup/device-transfer
+excludes this ledger.
+
+Only random session IDs, build numbers, session-start timestamps and an ANR
+termination flag are sent, authenticated using the existing per-install Keystore
+key with an endpoint-bound signature. No gaze, screen text, camera data, exception
+trace or OpenAI request is sent to this endpoint. Redis stores a hashed installation
+identifier and deduplication records; records expire 45 days after their last
+accepted update. The dashboard reads 30 days. Client reports are not hardware
+attested and therefore are not tamper-proof public reliability measurements.
+
+The atomic Redis update counts retries once, upgrades an existing session to ANR
+once, never downgrades it, and rejects altered session metadata. Report reads
+require a separate bearer token whose SHA-256 is stored as the server secret
+`NOTOUCH_TELEMETRY_TOKEN_SHA256`. The token is not shipped in the APK or Git.
+On the maintainer machine it is in `server/vercel/.vercel/telemetry-read-token.txt`.
+Paste it into the dashboard; the browser keeps it only in memory and refreshes
+every 60 seconds. No public metrics endpoint was added.
+
+Verification: 229 Android unit tests passed, Kotlin compilation and lint passed;
+23 server tests passed. Real Redis checks in an isolated synthetic namespace passed
+for retry deduplication, late ANR updates, no downgrade, and metadata conflicts;
+the synthetic keys were deleted. Production returns 401 without a token and 200
+with it, currently with no session rows. Existing prediction config still returns
+200/enabled. **Physical-device OS ANR capture remains unverified** (no phone attached).
+The new uploader requires v66 or later; v65 cannot use this route.
+
+Reference: https://developer.android.com/reference/android/app/ApplicationExitInfo
+
 ## Required metrics (v65)
 
 | Requirement | Implementation / interpretation |

@@ -2,8 +2,8 @@ import {createHash, createPublicKey, verify} from 'node:crypto';
 import {isIP} from 'node:net';
 import {HttpError} from './core.mjs';
 export const sha256 = data => createHash('sha256').update(data).digest('hex');
-export const canonical = (time,nonce,body) => `POST\n/v2/predictions\n${time}\n${nonce}\n${sha256(body)}`;
-export function verifyProof(headers, raw, now=Date.now()) {
+export const canonical = (time,nonce,body,path='/v2/predictions') => `POST\n${path}\n${time}\n${nonce}\n${sha256(body)}`;
+export function verifyProof(headers, raw, now=Date.now(), path='/v2/predictions') {
   try {
     const key=headers['x-notouch-key'], time=headers['x-notouch-time'];
     const nonce=headers['x-notouch-nonce'], signature=headers['x-notouch-signature'];
@@ -13,7 +13,7 @@ export function verifyProof(headers, raw, now=Date.now()) {
        typeof signature!=='string'|| !/^[A-Za-z0-9_-]{90,100}$/.test(signature)) throw Error();
     const publicKey=createPublicKey({key:Buffer.from(key,'base64url'),type:'spki',format:'der'});
     if(publicKey.asymmetricKeyType!=='ec'||publicKey.asymmetricKeyDetails?.namedCurve!=='prime256v1') throw Error();
-    if(!verify('sha256',Buffer.from(canonical(time,nonce,raw)),publicKey,Buffer.from(signature,'base64url'))) throw Error();
+    if(!verify('sha256',Buffer.from(canonical(time,nonce,raw,path)),publicKey,Buffer.from(signature,'base64url'))) throw Error();
     return {id:sha256(publicKey.export({type:'spki',format:'der'})),nonce};
   } catch {throw new HttpError(401,'invalid_installation_proof');}
 }

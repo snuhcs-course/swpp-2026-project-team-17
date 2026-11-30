@@ -12,6 +12,7 @@
   },
   "outputDirectory": "public",
   "rewrites": [
+    {"source":"/v1/telemetry/sessions","destination":"/api/telemetry"},
     {
       "source": "/v1/config",
       "destination": "/api/prediction-config"

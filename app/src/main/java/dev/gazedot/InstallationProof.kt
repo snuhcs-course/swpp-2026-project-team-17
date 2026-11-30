@@ -14,7 +14,7 @@ import java.util.Base64
 internal object InstallationProof {
     private const val ALIAS = "notouch.prediction.installation.v1"
     @Synchronized fun headers(path: String, body: ByteArray): Map<String, String> {
-        require(path == "/v2/predictions")
+        require(path == "/v2/predictions" || path == "/v1/telemetry/sessions")
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         if (!store.containsAlias(ALIAS)) {
             KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply {
@@ -28,7 +28,7 @@ internal object InstallationProof {
         val nonce = ByteArray(16).also { SecureRandom().nextBytes(it) }.hex()
         val signature = Signature.getInstance("SHA256withECDSA").run {
             initSign(entry.privateKey)
-            update(canonical(time, nonce, body).toByteArray(Charsets.UTF_8))
+            update(canonical(time, nonce, body, path).toByteArray(Charsets.UTF_8))
             sign()
         }
         val encoder = Base64.getUrlEncoder().withoutPadding()
@@ -36,7 +36,7 @@ internal object InstallationProof {
             "X-NoTouch-Time" to time, "X-NoTouch-Nonce" to nonce,
             "X-NoTouch-Signature" to encoder.encodeToString(signature))
     }
-    internal fun canonical(time: String, nonce: String, body: ByteArray) =
-        "POST\n/v2/predictions\n$time\n$nonce\n${MessageDigest.getInstance("SHA-256").digest(body).hex()}"
+    internal fun canonical(time: String, nonce: String, body: ByteArray, path: String = "/v2/predictions") =
+        "POST\n$path\n$time\n$nonce\n${MessageDigest.getInstance("SHA-256").digest(body).hex()}"
     private fun ByteArray.hex() = joinToString("") { "%02x".format(it.toInt() and 0xff) }
 }
