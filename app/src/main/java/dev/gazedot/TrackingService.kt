@@ -255,13 +255,13 @@ class TrackingService : LifecycleService() {
                     blends.containsKey("eyeBlinkLeft") && blends.containsKey("eyeBlinkRight"),
                     if(blends.containsKey("eyeBlinkLeft") && blends.containsKey("eyeBlinkRight"))
                         blends.getValue("eyeBlinkLeft").toDouble() to blends.getValue("eyeBlinkRight").toDouble() else null)
-            } ?: EyeObservation(EyeState.LOST, null, 0.0, 0.0)
+            } ?: EyeObservation(EyeState.LOST, null, 0.0, 0.0, "NO_FACE")
             val observation = landmarkObservation
             frameDelivery.submit(observation.state == EyeState.OPEN) {
                 if (closing || !frameEpochs.acceptsFrame(epoch) || cameraFault != null) return@submit
                 val at = SystemClock.uptimeMillis()
                 TrackerState.eyeProfile = eyeProfile
-                GazeTrace.record(now,at-now,observation.state,observation.features,TrackerState.model)
+                GazeTrace.record(now,at-now,observation.state,observation.features,TrackerState.model,observation)
                 TrackerState.inferenceStatus=if(observation.features!=null)
                     "MediaPipe 양안 · 전체 %d ms%s".format(at-now,if(at-now>500) " · 지연: 조작 대기" else "")
                     else "MediaPipe 대기 · 눈/얼굴 검출 확인 중"
@@ -294,6 +294,7 @@ class TrackingService : LifecycleService() {
                     !TrackerState.speaking && ControlAccessibilityService.instance != null
                 val sample = pipeline.process(now, at, observation, model, enabled,
                     ControlAccessibilityService.instance?.let { service -> { p -> service.dwellTargetKey(p) } })
+                GazeTrace.annotate(sample)
                 NoTouchTelemetry.frame(now,at-now,observation.state,sample.point,sample.quality.name,false,sample.rawPoint)
                 val message = when (sample.quality) {
                     TrackingQuality.LOST -> "얼굴 검출 대기"

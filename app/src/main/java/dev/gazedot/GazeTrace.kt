@@ -5,12 +5,18 @@ import kotlin.math.*
 /** Main-thread, bounded numeric diagnostics. No camera images or message content. */
 object GazeTrace {
     data class Row(val at:Long,val latency:Long,val eye:String,val raw:Pair<Double,Double>?,
-        val mapped:Pair<Double,Double>?,val head:List<Double>?,val features:EyeFeatures?=null)
+        val mapped:Pair<Double,Double>?,val head:List<Double>?,val features:EyeFeatures?=null,
+        val observation:EyeObservation?=null, val quality:String?=null, val point:Pair<Double,Double>?=null)
     private val rows=ArrayDeque<Row>()
-    fun record(at:Long,latency:Long,eye:EyeState,f:EyeFeatures?,model:GazeModel?) {
+    fun record(at:Long,latency:Long,eye:EyeState,f:EyeFeatures?,model:GazeModel?,observation:EyeObservation?=null) {
         rows.addLast(Row(at,latency,eye.name,f?.let{it.x to it.y},f?.let{model?.predictUncorrected(it)},
-            f?.head?.let{listOf(it.yaw,it.pitch,it.roll,it.x,it.y,it.iris)},f))
-        while(rows.size>300)rows.removeFirst()
+            f?.head?.let{listOf(it.yaw,it.pitch,it.roll,it.x,it.y,it.iris)},f,observation))
+        while(rows.size>600)rows.removeFirst()
+    }
+    fun annotate(sample:GazeSample) {
+        val last=rows.lastOrNull() ?: return
+        if(last.at!=sample.timestampMs) return
+        rows.removeLast();rows.addLast(last.copy(quality=sample.quality.name,point=sample.point))
     }
     fun since(at:Long)=rows.filter{it.at>=at}
     fun rms(points:List<Pair<Double,Double>>):Double {

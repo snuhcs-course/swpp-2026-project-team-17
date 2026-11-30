@@ -17,6 +17,7 @@ class GazeDiagnosticActivity: ComponentActivity() {
     private var model:GazeModel?=null
     private val filtered=mutableListOf<List<Double>>()
     private var last=0L
+    private var recentBeforeTest=emptyList<GazeTrace.Row>()
     private lateinit var chart:View
     private val tick=object:Runnable {
         override fun run() {
@@ -33,6 +34,7 @@ class GazeDiagnosticActivity: ComponentActivity() {
     }
     override fun onCreate(state:Bundle?) {
         super.onCreate(state)
+        recentBeforeTest=GazeTrace.since(SystemClock.uptimeMillis()-15_000)
         model=TrackerState.model
         if(!TrackerState.running){showResult("먼저 카메라를 시작해 주세요. 보정 실패 상태에서도 원본 진단은 가능합니다.","");return}
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -59,11 +61,8 @@ class GazeDiagnosticActivity: ComponentActivity() {
         val json=JSONObject().put("version",30).put("source","mediapipe-binocular").put("raw_units","eye-width-normalized").put("report",report).put("target",JSONArray(listOf(target.first,target.second)))
             .put("app_version",BuildConfig.VERSION_NAME)
             .put("display_width_px",bounds.width()).put("display_height_px",bounds.height())
-            .put("rows",JSONArray(rows.map { r -> JSONObject().put("at",r.at).put("latency_ms",r.latency).put("eye",r.eye)
-                .put("raw_eye_features",r.raw?.let{JSONArray(listOf(it.first,it.second))} ?: JSONObject.NULL)
-                .put("binocular_features",r.features?.let{JSONArray(listOf(it.leftX,it.leftY,it.rightX,it.rightY,it.faceX,it.faceY,it.scale))} ?: JSONObject.NULL)
-                .put("mapped_unclipped",r.mapped?.let{JSONArray(listOf(it.first,it.second))} ?: JSONObject.NULL)
-                .put("head",r.head?.let{JSONArray(it)} ?: JSONObject.NULL) }))
+            .put("rows",traceRows(rows))
+            .put("recent_before_test",traceRows(recentBeforeTest))
             .put("filtered",JSONArray(filtered)).put("calibration",getSharedPreferences("personal",MODE_PRIVATE).getString("calibration_audit_v30","없음"))
         json.put("calibration_samples",runCatching { JSONObject(java.io.File(filesDir,"last-calibration-v44.json").readText()) }.getOrNull() ?: JSONObject.NULL)
         val data=json.toString(2)
@@ -71,6 +70,19 @@ class GazeDiagnosticActivity: ComponentActivity() {
         getSharedPreferences("personal",MODE_PRIVATE).edit().putString("gaze_diagnostic_v30",data).apply()
         showResult(report,data)
     }
+    private fun traceRows(rows:List<GazeTrace.Row>)=JSONArray(rows.map { r -> JSONObject()
+        .put("at",r.at).put("latency_ms",r.latency).put("eye",r.eye)
+        .put("reason",r.observation?.reason ?: "UNSPECIFIED")
+        .put("eye_open",r.observation?.let { JSONArray(listOf(it.leftOpen,it.rightOpen)) } ?: JSONObject.NULL)
+        .put("blink_scores",r.observation?.blinkScores?.let { JSONArray(listOf(it.first,it.second)) } ?: JSONObject.NULL)
+        .put("eye_open_baseline",r.observation?.baseline?.let { JSONArray(listOf(it.first,it.second)) } ?: JSONObject.NULL)
+        .put("quality",r.quality ?: JSONObject.NULL)
+        .put("raw_eye_features",r.raw?.let { JSONArray(listOf(it.first,it.second)) } ?: JSONObject.NULL)
+        .put("binocular_features",r.features?.let { JSONArray(listOf(it.leftX,it.leftY,it.rightX,it.rightY,it.faceX,it.faceY,it.scale)) } ?: JSONObject.NULL)
+        .put("mapped_unclipped",r.mapped?.let { JSONArray(listOf(it.first,it.second)) } ?: JSONObject.NULL)
+        .put("display_point",r.point?.let { JSONArray(listOf(it.first,it.second)) } ?: JSONObject.NULL)
+        .put("head",r.head?.let { JSONArray(it) } ?: JSONObject.NULL)
+    })
     private fun showResult(report:String,data:String){
         finished=true;handler.removeCallbacksAndMessages(null)
         val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,72,24,32)}
