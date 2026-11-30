@@ -21,7 +21,10 @@ data class GazeSample(
 
     fun calibrationFeatures(nowMs: Long, after: Long, maxAgeMs: Long = 250): EyeFeatures? = features?.takeIf {
         timestampMs > after && nowMs - timestampMs in 0..maxAgeMs &&
-            quality in listOf(TrackingQuality.TRACKING, TrackingQuality.OUT_OF_RANGE)
+            // GazePipeline emits features only for open, post-blink-settled eyes.
+            // UNCERTAIN with features means the OLD screen mapping jumped, not that
+            // raw eye detection failed. Recalibration must not inherit that decision.
+            quality in listOf(TrackingQuality.TRACKING, TrackingQuality.OUT_OF_RANGE, TrackingQuality.UNCERTAIN)
     }
 }
 

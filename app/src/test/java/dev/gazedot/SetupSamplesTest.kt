@@ -57,7 +57,9 @@ class SetupSamplesTest {
         assertSame(f,s.calibrationFeatures(500,0,750))
         assertNull(s.calibrationFeatures(851,0,750))
         assertNull(s.calibrationFeatures(500,100,750))
-        assertNull(s.copy(quality=TrackingQuality.UNCERTAIN).calibrationFeatures(500,0,750))
+        // Valid raw eyes remain usable even when an old screen mapping jumps.
+        assertSame(f,s.copy(quality=TrackingQuality.UNCERTAIN).calibrationFeatures(500,0,750))
+        assertNull(s.copy(quality=TrackingQuality.UNCERTAIN,features=null).calibrationFeatures(500,0,750))
     }
     @Test fun restartRequiresNewSamplesAndRejectsDuplicates() {
         val c=SetupSamples();repeat(20){c.add(frame(100),100)};assertEquals(1,c.count)

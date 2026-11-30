@@ -4,6 +4,44 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ScreenCalibrationTest {
+    @Test fun actualOldMappingJumpDoesNotBlockRecalibrationOrEnableClick() {
+        val anchors=listOf(.08,.5,.92).flatMap { x -> listOf(.08,.5,.92).map { y ->
+            Anchor(sample(0,x,y).features!!,x,y)
+        } }
+        val model=GazeModel.fit(anchors)!!
+        val pipeline=GazePipeline()
+        fun observed(x:Double)=EyeObservation(EyeState.OPEN,sample(0,x,.5).features,.22,.22)
+        pipeline.process(1000,1000,observed(.08),model,false)
+        val jumped=pipeline.process(1100,1100,observed(.92),model,false)
+        assertEquals(TrackingQuality.UNCERTAIN,jumped.quality)
+        assertNotNull(jumped.calibrationFeatures(1100,0))
+        assertTrue(jumped.actions.isEmpty())
+    }
+    @Test fun recalibrationCollectsTheSameRawEyesRegardlessOfOldScreenMappingJumps() {
+        val clean=ScreenCalibration(0);val badOldModel=ScreenCalibration(0)
+        var t=0L
+        repeat(9) {
+            val target=clean.targets[clean.index];t+=650
+            repeat(24) {
+                val s=sample(t,target.first,target.second)
+                clean.observe(s,t,target,"missing")
+                badOldModel.observe(s.copy(quality=TrackingQuality.UNCERTAIN,rawPoint=10.0 to -10.0),t,target,"missing")
+                t+=50
+            }
+        }
+        assertEquals(9,badOldModel.completedCount)
+        val baseline=clean.review!!.model!!; val refit=badOldModel.review!!.model!!
+        for((x,y) in clean.targets) {
+            val f=sample(0,x,y).features!!
+            assertEquals(baseline.predict(f),refit.predict(f))
+        }
+    }
+    @Test fun uncertainFramesWithoutValidEyeFeaturesAreStillExcluded() {
+        val c=ScreenCalibration(0)
+        c.observe(sample(650,.5,.5).copy(quality=TrackingQuality.UNCERTAIN,features=null),650,.5 to .5,"blink settling")
+        c.observe(sample(700,.5,.5).copy(quality=TrackingQuality.CLOSED),700,.5 to .5,"closed")
+        assertEquals(0,c.count)
+    }
     @Test fun delayedFirstDrawDoesNotCollectUndisplayedTargetFrames() {
         val c=ScreenCalibration(0,requirePresentation=true);val target=.5 to .5
         c.observe(sample(2000,.5,.5),2000,target,"missing")
