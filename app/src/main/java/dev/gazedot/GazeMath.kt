@@ -22,6 +22,8 @@ class GazeModel private constructor(
     private val screenCorrectionX: Double = 0.0,
     private val screenCorrectionY: Double = 0.0,
     val isQuickStart: Boolean = false,
+    private val leftWeightX: Double = .5,
+    private val leftWeightY: Double = .5,
 ) {
     /** Largest singular value of the raw-centimetre to screen mapping (before clipping). */
     val mappingGain: Double get() {
@@ -49,12 +51,12 @@ class GazeModel private constructor(
         val result=corrected.first+screenCorrectionX to corrected.second+screenCorrectionY
         return result.takeIf { it.first.isFinite() && it.second.isFinite() }
     }
-    fun withCorrection(value: ResidualCorrection?) = GazeModel(meanX,meanY,stdX,stdY,wx,wy,reference,fitError,value,leftModel,rightModel,headCorrection,screenCorrectionX,screenCorrectionY,isQuickStart)
-    fun withHeadCorrection(value: HeadCorrection?) = GazeModel(meanX,meanY,stdX,stdY,wx,wy,reference,fitError,null,leftModel,rightModel,value,screenCorrectionX,screenCorrectionY,isQuickStart)
+    fun withCorrection(value: ResidualCorrection?) = GazeModel(meanX,meanY,stdX,stdY,wx,wy,reference,fitError,value,leftModel,rightModel,headCorrection,screenCorrectionX,screenCorrectionY,isQuickStart,leftWeightX,leftWeightY)
+    fun withHeadCorrection(value: HeadCorrection?) = GazeModel(meanX,meanY,stdX,stdY,wx,wy,reference,fitError,null,leftModel,rightModel,value,screenCorrectionX,screenCorrectionY,isQuickStart,leftWeightX,leftWeightY)
     fun withScreenCorrection(dx: Double, dy: Double): GazeModel? {
         if (!dx.isFinite() || !dy.isFinite()) return null
         return GazeModel(meanX,meanY,stdX,stdY,wx,wy,reference,fitError,correction,leftModel,rightModel,headCorrection,
-            screenCorrectionX + dx,screenCorrectionY + dy,isQuickStart)
+            screenCorrectionX + dx,screenCorrectionY + dy,isQuickStart,leftWeightX,leftWeightY)
     }
     fun predictUncorrected(f: EyeFeatures): Pair<Double, Double>? {
         val raw=predictBase(f) ?: return null
@@ -70,7 +72,8 @@ class GazeModel private constructor(
         if (leftModel != null && rightModel != null) {
             val left = leftModel.predictUncorrected(f.copy(x=f.leftX, y=f.leftY)) ?: return null
             val right = rightModel.predictUncorrected(f.copy(x=f.rightX, y=f.rightY)) ?: return null
-            return (left.first+right.first)/2 to (left.second+right.second)/2
+            return leftWeightX*left.first+(1-leftWeightX)*right.first to
+                leftWeightY*left.second+(1-leftWeightY)*right.second
         }
         val v = doubleArrayOf(1.0, (f.x - meanX) / stdX, (f.y - meanY) / stdY)
         return dot(wx, v) to dot(wy, v)
@@ -84,7 +87,8 @@ class GazeModel private constructor(
             doubleArrayOf(.5, -5.0, 0.0), doubleArrayOf(.5, 0.0, 8.333333333333334),
             EyeFeatures(0.0,.02,.5,.5,.3),Double.NaN,isQuickStart=true)
 
-        fun fit(anchors: List<Anchor>): GazeModel? {
+        fun fit(anchors: List<Anchor>, trainingObservations: List<Anchor> = emptyList()): GazeModel? {
+            if(anchors.isEmpty()) return null
             if(anchors.map{it.eye.source}.distinct().size != 1)return null
             // The pretrained CNN has already fused both eyes and face information.
             if(anchors.first().eye.source == GazeSource.ITRACKER)return fitSingle(anchors)
@@ -92,8 +96,24 @@ class GazeModel private constructor(
             // on averaged eye features can cancel valid signals and reject both eyes.
             val left = fitSingle(anchors.map { it.copy(eye=it.eye.copy(x=it.eye.leftX,y=it.eye.leftY)) }) ?: return null
             val right = fitSingle(anchors.map { it.copy(eye=it.eye.copy(x=it.eye.rightX,y=it.eye.rightY)) }) ?: return null
+            // Learn constant per-axis reliability from TRAINING observations only.
+            // No online recentering, cursor-history learning, gain expansion or new filter.
+            fun weight(horizontal:Boolean):Double {
+                if(trainingObservations.isEmpty()) return .5
+                var leftError=0.0;var rightError=0.0
+                for(a in trainingObservations) {
+                    val l=left.predictBase(a.eye.copy(x=a.eye.leftX,y=a.eye.leftY)) ?: return .5
+                    val r=right.predictBase(a.eye.copy(x=a.eye.rightX,y=a.eye.rightY)) ?: return .5
+                    val target=if(horizontal) a.x else a.y
+                    leftError+=((if(horizontal) l.first else l.second)-target).pow(2)
+                    rightError+=((if(horizontal) r.first else r.second)-target).pow(2)
+                }
+                val total=leftError+rightError
+                return if(!total.isFinite()||total<1e-12) .5 else (rightError/total).coerceIn(0.0,1.0)
+            }
             return GazeModel(left.meanX,left.meanY,left.stdX,left.stdY,left.wx,left.wy,left.reference,
-                maxOf(left.fitError,right.fitError),leftModel=left,rightModel=right)
+                maxOf(left.fitError,right.fitError),leftModel=left,rightModel=right,
+                leftWeightX=weight(true),leftWeightY=weight(false))
         }
         private fun fitSingle(anchors: List<Anchor>): GazeModel? {
             if (anchors.size < 5 || anchors.any { a ->
@@ -144,7 +164,10 @@ class GazeModel private constructor(
 
 fun medianFeatures(samples: List<EyeFeatures>): EyeFeatures {
     require(samples.isNotEmpty() && samples.map{it.source}.distinct().size==1)
-    fun median(selector: (EyeFeatures) -> Double): Double = samples.map(selector).sorted()[samples.size / 2]
+    fun median(selector: (EyeFeatures) -> Double): Double {
+        val values=samples.map(selector).sorted();val middle=values.size/2
+        return if(values.size%2==0) values[middle-1]/2+values[middle]/2 else values[middle]
+    }
     return EyeFeatures(median { it.x }, median { it.y }, median { it.faceX }, median { it.faceY }, median { it.scale },
         median { it.leftX }, median { it.leftY }, median { it.rightX }, median { it.rightY },
         if(samples.all{it.head!=null}) HeadPose(median{it.head!!.yaw},median{it.head!!.pitch},median{it.head!!.roll},

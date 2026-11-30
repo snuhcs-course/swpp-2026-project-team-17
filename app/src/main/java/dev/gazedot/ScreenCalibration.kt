@@ -76,7 +76,8 @@ internal class ScreenCalibration(startAt: Long, private val requirePresentation:
             require(groups.size==9 && groups.all { it.samples.size>=24 })
             // Each target gets one equal-weight robust anchor. Later frames are not fitted.
             val anchors=groups.map { Anchor(medianFeatures(it.samples.take(16)),it.x,it.y) }
-            val model=GazeModel.fit(anchors)
+            val training=groups.flatMap { g -> g.samples.take(16).map { Anchor(it,g.x,g.y) } }
+            val model=GazeModel.fit(anchors,training)
             if(model==null) {
                 val spread=groups.map { g -> val m=medianFeatures(g.samples)
                     g.samples.map { hypot(it.x-m.x,it.y-m.y) }.average() }
