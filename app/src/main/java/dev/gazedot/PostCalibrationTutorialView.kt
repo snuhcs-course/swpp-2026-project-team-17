@@ -25,7 +25,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
-/** Calibration success → dwell click → wink-controlled scrolling → completion. */
+/** Calibration success → dwell click → edge-bar scrolling → completion. */
 @SuppressLint("ViewConstructor")
 internal class PostCalibrationTutorialView(
     context: Context,
@@ -45,7 +45,7 @@ internal class PostCalibrationTutorialView(
     private val dwell = TutorialDwell()
     private val exitDwell = TutorialDwell()
     private val retryGesture = EyeGestureDetector()
-    private val scrolling = ScrollController()
+    private val scrolling = ScrollController(useBars=true)
     private var practice = ScrollPractice()
     private val ink = Color.rgb(17, 18, 70)
     private val font = resources.getFont(R.font.geologica)
@@ -75,6 +75,8 @@ internal class PostCalibrationTutorialView(
     }
 
     init {
+        scrolling.setBottomBand(BottomScrollBand.forDisplay(
+            displayHeight, DisplaySpace.navigationBarBottomInset(context), resources.displayMetrics.density))
         setBackgroundColor(Color.WHITE)
         addView(logo, LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
         addView(column, LayoutParams(-1, -2, Gravity.CENTER))
@@ -153,11 +155,10 @@ internal class PostCalibrationTutorialView(
             val result = scrolling.update(sample.timestampMs, now, eye, sample.point)
             TrackerState.localScrollMode = scrolling.enabled
             TrackerState.localBarDirection=scrolling.bars.direction;TrackerState.localBarProgress=scrolling.bars.progress
-            if (result.wink) result.modeChanged?.let(practice::modeChanged)
             if (result.modeChanged == false) { animation?.cancel(); animation = null }
             result.direction?.let(::animateScroll)
             updateScrollStatus()
-            if (practice.complete(scrolling.enabled)) finishTutorial()
+            if (practice.allDirections) finishTutorial()
             return
         }
         if (retryGesture.update(sample.timestampMs, eye) == EyeGesture.DOUBLE_BLINK) {
@@ -208,7 +209,7 @@ internal class PostCalibrationTutorialView(
                     animation = null
                     if (!closed && step == Step.SCROLL) {
                         updateScrollStatus()
-                        if (practice.complete(scrolling.enabled)) finishTutorial()
+                        if (practice.allDirections) finishTutorial()
                     }
                 }
             })
@@ -222,8 +223,7 @@ internal class PostCalibrationTutorialView(
     }
 
     private fun updateScrollStatus() {
-        scrollStatus?.text = "스크롤 모드 ${if (scrolling.enabled) "켜짐 · 파란 커서" else "꺼짐 · 빨간 커서"}\n" +
-            if (practice.allDirections) "윙크로 모드를 끄면 완료됩니다." else "위·아래·왼쪽·오른쪽으로 한 번씩 스크롤해 보세요."
+        scrollStatus?.text = "위·아래·왼쪽·오른쪽으로 한 번씩 스크롤해 보세요.\n바를 바라보면 이동 · 가운데를 보면 정지"
         updateScrollBadges()
     }
 
@@ -308,7 +308,7 @@ internal class PostCalibrationTutorialView(
             Step.SCROLL -> {
                 practice = ScrollPractice()
                 text("이제 시선으로 화면을 스크롤해 볼까요?", 23)
-                text("한쪽 눈을 깜빡여 스크롤 모드를 켜세요.\n원하는 방향을 바라보면 스크롤돼요.", 18, 500)
+                text("위·왼쪽·오른쪽 가장자리 또는 아래쪽 내비게이션 바 바로 위를 바라보세요.\n나타난 바에 시선을 유지하면 스크롤됩니다.", 18, 500)
                 scrollStatus = text("", 15, 500)
                 column.addView(scrollBadge(ScrollDirection.UP), LinearLayout.LayoutParams(-1, -2))
                 val frame = FrameLayout(context).apply { tag = "scroll-demo"; setBackgroundColor(Color.rgb(245, 247, 251)) }
@@ -341,8 +341,8 @@ internal class PostCalibrationTutorialView(
                     addView(scrollBadge(ScrollDirection.RIGHT), LinearLayout.LayoutParams(0, -2, 1f))
                 }
                 column.addView(horizontalBadges, LinearLayout.LayoutParams(-1, -2))
-                text("위·아래·왼쪽·오른쪽 1/3: 해당 방향\n중앙: 정지", 14, 500)
-                text("연습 후 한쪽 눈을 다시 깜빡여\n스크롤 모드를 끄세요.", 18, 500)
+                text("각 방향의 바: 해당 방향으로 이동\n중앙: 정지", 14, 500)
+                text("네 방향으로 한 번씩 스크롤하면 완료됩니다.", 18, 500)
                 scrollPanel = panel
                 horizontalPanel = horizontal
                 panel.post {
@@ -364,7 +364,7 @@ internal class PostCalibrationTutorialView(
         if (isAttachedToWindow) announceForAccessibility(when (next) {
             Step.CALIBRATED -> "시선 보정이 완료되었습니다!"
             Step.BUTTON -> "버튼을 1초 동안 바라보세요. 잘 맞지 않으면 양눈을 두 번 깜빡여 다시 보정합니다."
-            Step.SCROLL -> "윙크로 모드를 켜면 커서가 파란색이 됩니다. 위·아래·왼쪽·오른쪽 1/3을 바라보면 스크롤합니다. 네 방향을 모두 연습한 후 윙크로 끄면 완료됩니다."
+            Step.SCROLL -> "화면 위·왼쪽·오른쪽 가장자리와 아래쪽 내비게이션 바 바로 위의 바를 바라보면 스크롤합니다. 네 방향을 모두 연습하면 완료됩니다."
             Step.FINISHED -> "튜토리얼이 완료되었습니다!"
         })
     }
