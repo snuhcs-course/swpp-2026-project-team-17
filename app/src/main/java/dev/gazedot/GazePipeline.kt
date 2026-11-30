@@ -36,6 +36,7 @@ class GazePipeline(private val trackingMaxAgeMs: Long = 500, private val actionM
     private var smoothed: Pair<Double, Double>? = null
     private var lastTimestamp: Long? = null
     private var model: GazeModel? = null
+    private var lastPositionAt: Long? = null
     private var closureAt: Long? = null
     private var reopenedAt: Long? = null
     val pending get() = interaction.pending
@@ -47,6 +48,7 @@ class GazePipeline(private val trackingMaxAgeMs: Long = 500, private val actionM
     fun reset() {
         interaction.reset()
         smoothed = null
+        lastPositionAt = null
         stabilizer.reset()
         lastTimestamp = null
         model = null
@@ -58,18 +60,17 @@ class GazePipeline(private val trackingMaxAgeMs: Long = 500, private val actionM
         targetKey: ((Pair<Double, Double>) -> String?)? = null): GazeSample {
         if (timestampMs > nowMs || nowMs - timestampMs > trackingMaxAgeMs ||
             lastTimestamp?.let { timestampMs <= it } == true) {
-            val previous = lastTimestamp
             val hadDwell = pending
-            reset()
-            lastTimestamp = previous
+            // Reject stale input for actions without destroying the last good filter.
+            cancelInteraction()
             return GazeSample(timestampMs, TrackingQuality.STALE, null, null, null, 0f,
                 if (hadDwell) listOf(EyeAction.Cancel) else emptyList())
         }
-        if (model !== predictor || lastTimestamp?.let { timestampMs - it > trackingMaxAgeMs } == true) reset()
+        if (model !== predictor || lastTimestamp?.let { timestampMs - it > 1200 } == true) reset()
         model = predictor
         lastTimestamp = timestampMs
         if (observation.state == EyeState.LOST) {
-            closureAt = null; reopenedAt = null; smoothed = null; stabilizer.reset()
+            closureAt = null; reopenedAt = null
         } else if (observation.state != EyeState.OPEN) {
             if (closureAt == null) closureAt = timestampMs
             reopenedAt = null
@@ -81,12 +82,17 @@ class GazePipeline(private val trackingMaxAgeMs: Long = 500, private val actionM
         val position = features?.let { predictor?.predictForFiltering(it) }
         // Modest offscreen overscan avoids inward clipping bias. Bound extreme
         // extrapolations so one bad frame cannot leave a long filter tail.
+        // A short detector dropout must not turn the next frame into an unsmoothed snap.
+        // Retain filter history for 1.2 s, but display an old position for only 250 ms.
+        if (lastPositionAt?.let { timestampMs - it > 1200 } == true) {
+            stabilizer.reset(); smoothed = null; lastPositionAt = null
+        }
         val filtered = position?.let { stabilizer.update(
             it.first.coerceIn(-.25,1.25) to it.second.coerceIn(-.25,1.25), timestampMs) }
-        smoothed = if (filtered != null) filtered.point else if (held) smoothed else {
-            stabilizer.reset(); null
-        }
-        val screenPoint=smoothed?.let { it.first.coerceIn(0.0,1.0) to it.second.coerceIn(0.0,1.0) }
+        if (filtered != null) { smoothed = filtered.point; lastPositionAt = timestampMs }
+        val displayHeld = lastPositionAt?.let { timestampMs-it in 0..250 } == true
+        val displayPoint = smoothed.takeIf { filtered != null || held || displayHeld }
+        val screenPoint=displayPoint?.let { it.first.coerceIn(0.0,1.0) to it.second.coerceIn(0.0,1.0) }
         val quality = when {
             settling || filtered?.confirmed == false -> TrackingQuality.UNCERTAIN
             features != null -> if (position == null) TrackingQuality.OUT_OF_RANGE else TrackingQuality.TRACKING

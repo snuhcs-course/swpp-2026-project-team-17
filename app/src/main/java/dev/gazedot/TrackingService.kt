@@ -82,7 +82,8 @@ class TrackingService : LifecycleService() {
             val waiting = if (lastResult == 0L) now - startedAt > 3_000 else now - lastResult > 500
             if (waiting && !TrackerState.signalPending) {
                 NoTouchTelemetry.event("tracking_wait", mapOf("gap_ms" to (now-lastResult)))
-                resetTracking()
+                // Do not invalidate an in-flight result while waiting for it.
+                pipeline.cancelInteraction()
                 TrackerState.signalPending = true
                 TrackerState.publish(null, "영상 입력을 기다리고 있어요")
             }
@@ -280,15 +281,10 @@ class TrackingService : LifecycleService() {
                         if(valid) observation.features else null,null,null,0f,emptyList()),TrackerState.inferenceStatus)
                     return@submit
                 }
-                if (at - now > 500) {
-                    NoTouchTelemetry.frame(now,at-now,observation.state,null,"STALE",false)
-                    resetTracking()
-                    TrackerState.signalPending = true
-                    TrackerState.publish(null, "영상 처리가 지연됩니다 · 조작 일시 대기")
-                    return@submit
-                }
+                // GazePipeline rejects delayed frames for actions and telemetry below,
+                // while retaining recent filter history for the next fresh result.
                 lastResult = at
-                TrackerState.signalPending = false
+                TrackerState.signalPending = at-now > 500
                 TrackerState.frameAt = now
                 TrackerState.eyeState = observation.state
                 TrackerState.faceFrame = face
@@ -466,9 +462,10 @@ class TrackingService : LifecycleService() {
         val showPoint = TrackerState.controls && !TrackerState.collecting && !TrackerState.precisionTraining && !TrackerState.helpVisible &&
             !TrackerState.recoveryOpening && !TrackerState.signalPending &&
             TrackerState.sample?.let { now - it.timestampMs in 0..500 } == true && TrackerState.sample?.point != null &&
-            TrackerState.sample?.quality in listOf(TrackingQuality.TRACKING, TrackingQuality.CLOSED, TrackingQuality.UNCERTAIN)
+            TrackerState.sample?.quality in listOf(TrackingQuality.TRACKING, TrackingQuality.CLOSED, TrackingQuality.UNCERTAIN, TrackingQuality.LOST)
         overlay?.show(if (showPoint) TrackerState.sample?.point else null,
-            if (enabled) TrackerState.sample?.dwellProgress ?: 0f else TrackerState.localDwellProgress,
+            if (TrackerState.sample?.quality != TrackingQuality.TRACKING) 0f
+            else if (enabled) TrackerState.sample?.dwellProgress ?: 0f else TrackerState.localDwellProgress,
             trackingOverlayLabel(state, showPoint, TrackerState.collecting ||
                 TrackerState.precisionTraining || TrackerState.helpVisible || TrackerState.recoveryOpening,
                 TrackerState.speaking, TrackerState.actionStatus),
