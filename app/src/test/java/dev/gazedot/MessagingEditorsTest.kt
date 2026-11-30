@@ -50,6 +50,18 @@ class MessagingEditorsTest {
             InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD))
     }
 
+    @Test fun anyAppTextFieldIsWritableExceptPasswordsAndNoTouchItself() {
+        assertTrue(MessagingEditors.writable("com.android.chrome", false, InputType.TYPE_CLASS_TEXT))
+        assertTrue(MessagingEditors.writable("com.samsung.android.app.notes", false,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE))
+        assertFalse(MessagingEditors.writable("com.android.chrome", true, InputType.TYPE_CLASS_TEXT))
+        assertFalse(MessagingEditors.writable("com.android.chrome", false,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD))
+        assertFalse(MessagingEditors.writable(BuildConfig.APPLICATION_ID, false, InputType.TYPE_CLASS_TEXT))
+        // Auto-open stays limited to texting apps.
+        assertFalse(MessagingEditors.supports("com.android.chrome", false, InputType.TYPE_CLASS_TEXT))
+    }
+
     @Test fun insertionConfirmationRejectsAnotherSelectedNode() {
         val before = EditorSnapshot("com.samsung.android.messaging", 5, 123, "", 0, 0)
         val plan = before.plan("안녕")!!

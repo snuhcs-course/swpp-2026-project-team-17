@@ -185,7 +185,7 @@ internal class NativeWritingPanel(
         if (closed) return
         status.text = when {
             notice != null -> notice
-            target.invalid -> "메시지 입력칸에서 결과를 확인한 뒤 다시 열어 주세요."
+            target.invalid -> "입력칸에서 결과를 확인한 뒤 다시 열어 주세요."
             phrasesSelected -> ""
             !last.validSelection || last.start != last.text.length || last.end != last.text.length -> "문장 끝에 커서를 두면 후보가 표시됩니다."
             !predictions.active -> predictions.message
@@ -274,7 +274,7 @@ internal class NativeWritingPanel(
             }
             else -> {
                 predictions.stop()
-                showNotice("메시지 입력칸에서 결과를 확인해 주세요. 닫은 뒤 다시 열 수 있어요.")
+                showNotice("입력칸에서 결과를 확인해 주세요. 닫은 뒤 다시 열 수 있어요.")
             }
         }
         position()
@@ -366,7 +366,10 @@ internal class NativeWritingPanel(
     fun onEvent(event: AccessibilityEvent?) {
         if (closed || event == null) return
         if (event.eventTime > openedAt && event.packageName?.toString() == last.packageName &&
-            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) { close(); return }
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            // Pane updates inside the same window (e.g. live search results) are not a screen change;
+            // syncEditor() still closes the panel if the bound editor actually goes away.
+            event.contentChangeTypes == 0) { close(); return }
         if (!inFlight) syncEditor()
     }
     fun close() {

@@ -9,15 +9,23 @@ import android.text.InputType
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 
-/** Bind the user-selected editable node, without app-specific field IDs or room titles. */
+/** Bind the user-selected editable node in any app, without app-specific field IDs or room titles. */
 internal object MessagingEditors {
     private val packages = setOf(
         "com.kakao.talk", "com.samsung.android.messaging", "com.google.android.apps.messaging",
     )
     fun supportsPackage(packageName: String) = packageName in packages
 
-    fun supports(packageName: String, password: Boolean, inputType: Int): Boolean {
-        if (!supportsPackage(packageName) || password) return false
+    /** Texting apps where the panel opens automatically. */
+    fun supports(packageName: String, password: Boolean, inputType: Int): Boolean =
+        supportsPackage(packageName) && fieldAllowed(password, inputType)
+
+    /** Any app's text field (opened with the "AI 텍스팅 열기" button), except NoTouch itself and passwords. */
+    fun writable(packageName: String, password: Boolean, inputType: Int): Boolean =
+        packageName != BuildConfig.APPLICATION_ID && fieldAllowed(password, inputType)
+
+    private fun fieldAllowed(password: Boolean, inputType: Int): Boolean {
+        if (password) return false
         val variation = inputType and InputType.TYPE_MASK_VARIATION
         val inputClass = inputType and InputType.TYPE_MASK_CLASS
         return !(inputClass == InputType.TYPE_CLASS_TEXT && variation in setOf(
@@ -32,8 +40,8 @@ internal object MessagingEditors {
             ?: return reject("입력칸의 앱 정보를 읽지 못했어요.")
         if (!editor.isEditable || !editor.isEnabled || !editor.isVisibleToUser)
             return reject("현재 입력칸을 사용할 수 없어요.")
-        if (!editor.isFocused) return reject("메시지 입력칸을 먼저 눌러 주세요.")
-        if (!supports(pkg, editor.isPassword, editor.inputType))
+        if (!editor.isFocused) return reject("입력칸을 먼저 눌러 주세요.")
+        if (!writable(pkg, editor.isPassword, editor.inputType))
             return reject("이 입력칸에서는 작성할 수 없어요.")
         // The key is for snapshot comparisons only. current() also compares the actual nodes.
         // Some editors expose their placeholder through text when empty.
@@ -145,6 +153,12 @@ internal class WritingTarget private constructor(
             putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, at)
         })
     }
+    /** Some keyboards (e.g. Samsung) hide when an overlay is touched; clicking the editor brings them back. */
+    fun reactivate() {
+        if (closed || !editor.refresh()) return
+        editor.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        editor.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
     fun close() { closed = true; main.removeCallbacksAndMessages(null); editor.recycle() }
 
     companion object {
@@ -160,7 +174,7 @@ internal class WritingTarget private constructor(
             }
             try {
                 val editor = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: run {
-                    onFailure("메시지 입력칸을 먼저 눌러 주세요."); return null
+                    onFailure("입력칸을 먼저 눌러 주세요."); return null
                 }
                 val snapshot = try { MessagingEditors.snapshot(editor, onFailure) }
                     catch (error: RuntimeException) { editor.recycle(); throw error }
