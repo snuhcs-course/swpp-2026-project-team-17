@@ -223,8 +223,12 @@ class MainActivity : ComponentActivity() {
         content.addView(logo, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(40) })
         status = TextView(this).apply {
             text = homeStatus()
-            textSize = sp(18f); setTextColor(ink); gravity = Gravity.CENTER
+            textSize = sp(18f); setTextColor(ink); gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             style(this, 500)
+            // Live tracking messages wrap differently on each update. Reserve the
+            // same font-scaled height so gaze targets below never move with them.
+            setLines(6)
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }
         content.addView(status, LinearLayout.LayoutParams(-1, -2))
 
