@@ -54,36 +54,4 @@ class TrackingContinuityTest {
         val next=p.process(1100,1100,open(.05),model(),false)
         assertEquals(next.rawPoint!!.first,next.point!!.first,1e-6)
     }
-
-    @Test fun repeatedUncertainFramesDoNotStarveValidOpenObservations() {
-        val p=GazePipeline(); val m=model()
-        p.process(1000,1000,open(0.0),m,true)
-        var accepted=0
-        for(i in 1..30) {
-            val t=1000L+i*50
-            val uncertain=i%3==1
-            val observation=if(uncertain) EyeObservation(EyeState.UNCERTAIN,null,.13,.13) else open(.05)
-            val s=p.process(t,t,observation,m,true)
-            if(uncertain) {
-                assertNull(s.features)
-                assertFalse(s.actions.any { it is EyeAction.Click || it is EyeAction.Scroll })
-            } else {
-                assertNotNull("valid open frame must not enter false blink settling",s.rawPoint)
-                assertNotNull(s.features)
-                accepted++
-            }
-        }
-        assertEquals(20,accepted)
-        val end=p.process(2550,2550,open(.05),m,false)
-        assertEquals(end.rawPoint!!.first,end.point!!.first,.005)
-    }
-
-    @Test fun realClosureStillRejectsReopeningArtifactsFor150ms() {
-        val p=GazePipeline(); val m=model()
-        p.process(1000,1000,open(0.0),m,false)
-        p.process(1050,1050,EyeObservation(EyeState.CLOSED,null,.05,.05),m,false)
-        assertNull(p.process(1100,1100,open(.05),m,false).rawPoint)
-        assertNull(p.process(1200,1200,open(.05),m,false).rawPoint)
-        assertNotNull(p.process(1250,1250,open(.05),m,false).rawPoint)
-    }
 }

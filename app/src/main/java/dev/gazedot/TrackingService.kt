@@ -27,7 +27,7 @@ class TrackingService : LifecycleService() {
     private val naturalEyes = NaturalEyeBaseline()
     private val pipeline = GazePipeline(500,500,useBars=true)
     private lateinit var voice: VoiceInput
-    private val frameEpochs = TrackingEpochs()
+    @Volatile private var trackingEpoch = 0L
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val frameDelivery = LatestFrameDelivery({ main.post(it); Unit }, { main.removeCallbacks(it) })
@@ -129,8 +129,7 @@ class TrackingService : LifecycleService() {
             voice = VoiceInput(this)
             TrackerState.cancelPendingClick = { pipeline.cancelPendingClick() }
             TrackerState.cancelActions = {
-                // Window changes invalidate actions, not the camera estimate.
-                frameEpochs.cancelActions()
+                trackingEpoch++
                 pipeline.cancelInteraction()
                 TrackerState.localDwellProgress = 0f
                 TrackerState.localScrollMode = false
@@ -232,7 +231,7 @@ class TrackingService : LifecycleService() {
         var raw: Bitmap? = null; var upright: Bitmap? = null
         var sharedImage: MPImage? = null
         var stage = "카메라 영상 변환"
-        val epoch = frameEpochs.capture()
+        val epoch = trackingEpoch
         try {
             val now = SystemClock.uptimeMillis()
             if (closing || now - lastFrame < 33) return
@@ -255,13 +254,13 @@ class TrackingService : LifecycleService() {
                     blends.containsKey("eyeBlinkLeft") && blends.containsKey("eyeBlinkRight"),
                     if(blends.containsKey("eyeBlinkLeft") && blends.containsKey("eyeBlinkRight"))
                         blends.getValue("eyeBlinkLeft").toDouble() to blends.getValue("eyeBlinkRight").toDouble() else null)
-            } ?: EyeObservation(EyeState.LOST, null, 0.0, 0.0, "NO_FACE")
+            } ?: EyeObservation(EyeState.LOST, null, 0.0, 0.0)
             val observation = landmarkObservation
             frameDelivery.submit(observation.state == EyeState.OPEN) {
-                if (closing || !frameEpochs.acceptsFrame(epoch) || cameraFault != null) return@submit
+                if (closing || epoch != trackingEpoch || cameraFault != null) return@submit
                 val at = SystemClock.uptimeMillis()
                 TrackerState.eyeProfile = eyeProfile
-                GazeTrace.record(now,at-now,observation.state,observation.features,TrackerState.model,observation)
+                GazeTrace.record(now,at-now,observation.state,observation.features,TrackerState.model)
                 TrackerState.inferenceStatus=if(observation.features!=null)
                     "MediaPipe 양안 · 전체 %d ms%s".format(at-now,if(at-now>500) " · 지연: 조작 대기" else "")
                     else "MediaPipe 대기 · 눈/얼굴 검출 확인 중"
@@ -290,11 +289,10 @@ class TrackingService : LifecycleService() {
                 TrackerState.eyeState = observation.state
                 TrackerState.faceFrame = face
                 val model = TrackerState.model
-                val enabled = frameEpochs.acceptsActions(epoch) && TrackerState.externalActionsAllowed() &&
+                val enabled = TrackerState.externalActionsAllowed() &&
                     !TrackerState.speaking && ControlAccessibilityService.instance != null
                 val sample = pipeline.process(now, at, observation, model, enabled,
                     ControlAccessibilityService.instance?.let { service -> { p -> service.dwellTargetKey(p) } })
-                GazeTrace.annotate(sample)
                 NoTouchTelemetry.frame(now,at-now,observation.state,sample.point,sample.quality.name,false,sample.rawPoint)
                 val message = when (sample.quality) {
                     TrackingQuality.LOST -> "얼굴 검출 대기"
@@ -308,14 +306,14 @@ class TrackingService : LifecycleService() {
                 TrackerState.publishSample(sample, message)
                 updateHelp(at)
                 // Publishing can navigate, pause, or start calibration. Recheck before dispatch.
-                if (!closing && frameEpochs.acceptsFrame(epoch) && frameEpochs.acceptsActions(epoch) && TrackerState.externalActionsAllowed())
+                if (!closing && epoch == trackingEpoch && TrackerState.externalActionsAllowed())
                     sample.actions.forEach(::perform)
                 renderOverlay(at)
             }
         } catch (e: Exception) {
             val detail="$stage · ${e.javaClass.simpleName}: ${e.message.orEmpty().take(400)}"
             android.util.Log.e("NoTouchFrame",detail,e)
-            main.post { if (!closing && frameEpochs.acceptsFrame(epoch)) {
+            main.post { if (!closing && epoch == trackingEpoch) {
                 NoTouchTelemetry.event("frame_error",mapOf("error_type" to e.javaClass.simpleName))
                 TrackerState.inferenceStatus=detail
                 getSharedPreferences("personal",MODE_PRIVATE).edit().putString("last_frame_error",detail).apply()
@@ -477,7 +475,7 @@ class TrackingService : LifecycleService() {
     }
 
     private fun resetTracking() {
-        frameEpochs.resetTracking()
+        trackingEpoch++
         pipeline.reset()
         TrackerState.clearCoordinates()
         if (::voice.isInitialized) voice.cancel()
