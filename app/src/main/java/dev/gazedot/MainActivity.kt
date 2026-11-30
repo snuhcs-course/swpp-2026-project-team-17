@@ -339,9 +339,6 @@ class MainActivity : ComponentActivity() {
         }
         addHomeAction(resumeButton)
         addHomeAction(stopButton)
-        addHomeAction(pill("설정 · 개발자 기능") {
-            startActivity(Intent(this@MainActivity, DeveloperSettingsActivity::class.java))
-        })
         setContentView(root)
         updateHomeButtons()
 
