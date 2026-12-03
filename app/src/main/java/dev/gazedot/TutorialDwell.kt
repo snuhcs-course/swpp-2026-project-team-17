@@ -15,6 +15,14 @@ internal class TutorialDwell {
         progress = 0f
     }
 
+    /** Pause without counting unobserved time. Used only by external selection. */
+    fun pause(sampleAt: Long, now: Long) {
+        val previous = lastReceivedAt ?: return
+        startedAt = startedAt?.plus((now - previous).coerceAtLeast(0))
+        lastSampleAt = sampleAt
+        lastReceivedAt = now
+    }
+
     fun expire(now: Long) {
         if (lastReceivedAt?.let { now - it > MAX_SAMPLE_GAP_MS } == true) reset()
     }

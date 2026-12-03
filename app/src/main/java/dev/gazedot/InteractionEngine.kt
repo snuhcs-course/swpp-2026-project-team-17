@@ -27,9 +27,19 @@ class InteractionEngine(useBars:Boolean=false) {
     private var selectedKey: String? = null
     private var previousFrame: Long? = null
     private var cooldownUntil = 0L
+    private var interruptedAt: Long? = null
+    private var lastTargetPoint: Pair<Double, Double>? = null
 
     private fun cancelDwell() {
         dwell.reset(); anchor = null; anchorKey = null
+        interruptedAt = null; lastTargetPoint = null
+    }
+
+    private fun pauseDwell(now: Long, receivedAt: Long) {
+        if (anchor == null) return
+        if (interruptedAt == null) interruptedAt = receivedAt
+        if (receivedAt - interruptedAt!! > 200) cancelDwell()
+        else dwell.pause(now, receivedAt)
     }
 
     fun cancelClick() = cancelDwell()
@@ -73,12 +83,12 @@ class InteractionEngine(useBars:Boolean=false) {
             return listOf(EyeAction.Dictate)
         }
         if (eye != EyeState.OPEN) {
-            cancelDwell()
+            pauseDwell(now, receivedAt)
             return emptyList()
         }
         if (now < cooldownUntil) return emptyList()
         if (point == null || !point.first.isFinite() || !point.second.isFinite()) {
-            cancelDwell()
+            pauseDwell(now, receivedAt)
             return emptyList()
         }
         if (point.first !in 0.0..1.0 || point.second !in 0.0..1.0) {
@@ -87,6 +97,19 @@ class InteractionEngine(useBars:Boolean=false) {
         }
         val target = clickPoint?.takeIf { it.first in 0.0..1.0 && it.second in 0.0..1.0 }
         if (target == null) { cancelDwell(); return emptyList() }
+        // Only a brief departure into empty space near the previous point is
+        // tolerated. A real neighbouring target always starts its own full dwell.
+        if (anchorKey != null && targetKey == null && lastTargetPoint?.let {
+                hypot(target.first-it.first, target.second-it.second) <= .02
+            } == true) {
+            pauseDwell(now, receivedAt)
+            return emptyList()
+        }
+        if (interruptedAt != null) {
+            if (receivedAt - interruptedAt!! > 200) cancelDwell()
+            else dwell.pause(now, receivedAt)
+            interruptedAt = null
+        }
         selectedPoint?.let {
             if (sameTarget(target, targetKey, it, selectedKey)) return emptyList()
             selectedPoint = null; selectedKey = null
@@ -94,6 +117,7 @@ class InteractionEngine(useBars:Boolean=false) {
         if (anchor?.let { sameTarget(target, targetKey, it, anchorKey) } != true) {
             cancelDwell(); anchor = target; anchorKey = targetKey
         }
+        lastTargetPoint = target
         if (dwell.update(true, now, receivedAt)) {
             selectedPoint = target; selectedKey = targetKey
             cancelDwell()

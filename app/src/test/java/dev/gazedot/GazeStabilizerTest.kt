@@ -3,6 +3,13 @@ import org.junit.Assert.*
 import org.junit.Test
 import kotlin.math.abs
 class GazeStabilizerTest {
+    @Test fun returningAfterBlinkDoesNotSpendMissingTimeOnFirstSample() {
+        val resumed=GazeStabilizer(); resumed.update(.2 to .4,0)
+        val continuous=GazeStabilizer(); continuous.update(.2 to .4,0)
+        assertEquals(continuous.update(.8 to .4,66).point,
+            resumed.update(.8 to .4,600).point)
+    }
+
     @Test fun stationaryNoiseIsReduced() {
         val f=GazeStabilizer();f.update(.5 to .5,0)
         var rawError=0.0;var filteredError=0.0
