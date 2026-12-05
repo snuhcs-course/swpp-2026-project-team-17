@@ -233,7 +233,7 @@ class MainActivity : ComponentActivity() {
             style(this, 500)
             // Live tracking messages wrap differently on each update. Reserve the
             // same font-scaled height so gaze targets below never move with them.
-            setLines(6)
+            setLines(4)
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         content.addView(status, LinearLayout.LayoutParams(-1, -2))
@@ -254,7 +254,7 @@ class MainActivity : ComponentActivity() {
             homeDwell.reset()
             TrackerState.cancelActions?.invoke()
             startActivity(Intent(this, RecoveryActivity::class.java))
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         fun addStep(
             number: String,
             heading: String,
@@ -326,7 +326,12 @@ class MainActivity : ComponentActivity() {
         addStep("2", "시선 보정", "기기를 움직이지 말고 얼굴을 카메라에서 약\n30~50cm 떨어진 위치에 맞춰 주세요.", 26, "보정 시작") {
             startCalibration()
         }
-        addStep("3", "시선 테스트", "필요할 때만 추가 검사·보정을 진행합니다.", 26)
+        addStep(
+            "3", "시선으로 사용하기",
+            "추적이 켜져 있으면 휴대폰 홈으로 나가 사용하고 싶은 앱을 열어 보세요. " +
+                "버튼을 잠시 바라보면 선택되고, 화면 가장자리를 바라보면 스크롤돼요.",
+            26
+        )
         restartTutorialButton = pill("튜토리얼 다시 하기") {
             showCalibrationTutorial(startAtClickPractice = true)
         }
