@@ -20,10 +20,15 @@ internal data class EditorSnapshot(
     fun sameTarget(other: EditorSnapshot) = packageName == other.packageName && windowId == other.windowId &&
         nodeKey == other.nodeKey
     fun unchanged(other: EditorSnapshot) = sameTarget(other) && text == other.text && start == other.start && end == other.end
+    /** Insert a saved sentence after the selection, adding only the spaces needed to separate it. */
     fun plan(addition: String): InsertionPlan? {
-        if (!validSelection || addition.isEmpty()) return null
+        if (!validSelection || addition.isBlank()) return null
         val at = maxOf(start, end)
-        return InsertionPlan(this, text.take(at) + addition + text.drop(at), at + addition.length)
+        val before = text.take(at)
+        val after = text.drop(at)
+        val inserted = WritingSpacing.sentence(before, addition)
+        val padding = if (after.isNotEmpty() && !after.first().isWhitespace() && !inserted.last().isWhitespace()) " " else ""
+        return InsertionPlan(this, before + inserted + padding + after, at + inserted.length)
     }
 
     fun candidatePlan(candidate: WritingCandidate): InsertionPlan? {
@@ -55,14 +60,65 @@ internal data class PredictionInput(val version: Long, val text: String) {
             it.isNotEmpty() && it.length <= 80 && it.none { c -> c.isWhitespace() || c.isISOControl() } &&
                 it != current && hangulParts(it).startsWith(hangulParts(current))
         }.distinct().take(2).map {
-            WritingCandidate(version, CandidateKind.WORD, wordStart, text.length, current, "$it ")
+            WritingCandidate(version, CandidateKind.WORD, wordStart, text.length, current,
+                WritingSpacing.word(text.take(wordStart), it))
         }.toMutableList()
         // Continuations are append-only. The server never chooses an editable range.
         if (continuation.isNotBlank() && continuation.length <= 160 &&
             continuation.none { it.isISOControl() } && text.lastOrNull()?.let { it in 'ㄱ'..'ㅣ' } != true) {
-            result += WritingCandidate(version, CandidateKind.CONTINUATION, text.length, text.length, "", continuation)
+            result += WritingCandidate(version, CandidateKind.CONTINUATION, text.length, text.length, "",
+                WritingSpacing.continuation(text, continuation))
         }
         return result
+    }
+}
+
+/**
+ * Spacing for the three insertion paths (word candidate, continuation, saved sentence).
+ * Each returns the exact text to insert after [before]; none touches text the user already typed.
+ */
+internal object WritingSpacing {
+    private const val SENTENCE_END = ".,!?…~。！？"
+    // Counters/units that stay attached to a number: 4시로, 3명, 10분, 2층.
+    private val counters = listOf("시간", "시", "분", "초", "명", "개", "번", "일", "월", "년", "살", "세", "원", "층",
+        "호", "주", "달", "째", "차", "등", "장", "권", "잔", "병", "대", "통", "km", "kg", "%")
+
+    private fun needsSpaceBefore(before: String, next: Char): Boolean {
+        val last = before.lastOrNull() ?: return false
+        if (last.isWhitespace() || next.isWhitespace() || next in SENTENCE_END || next in ")]}\"'”’") return false
+        // Keep numbers like 1.5 and 3,000 intact.
+        if (last in ".," && next.isDigit() && before.getOrNull(before.length - 2)?.isDigit() == true) return false
+        return last in SENTENCE_END
+    }
+
+    /** A completed word replaces the unfinished one and is followed by one space. */
+    fun word(before: String, word: String): String =
+        (if (needsSpaceBefore(before, word.first())) " " else "") + word + " "
+
+    /**
+     * The server may or may not start a continuation with a space. Keep the attached form when it
+     * extends the current word or number (안녕+하세요, 4+시로), add one space after a finished
+     * sentence, and never produce a double space.
+     */
+    fun continuation(before: String, continuation: String): String {
+        val body = continuation.trimStart()
+        if (body.isEmpty()) return continuation
+        val last = before.lastOrNull()
+        val serverSpaced = continuation.first().isWhitespace()
+        return when {
+            last == null || last.isWhitespace() -> body
+            last.isDigit() && counters.any { body.startsWith(it) } -> body
+            needsSpaceBefore(before, body.first()) -> " $body"
+            serverSpaced && body.first() !in SENTENCE_END -> " $body"
+            else -> body
+        }
+    }
+
+    /** A saved sentence is always its own sentence: separate it from any preceding text by one space. */
+    fun sentence(before: String, sentence: String): String {
+        val body = sentence.trim()
+        val last = before.lastOrNull()
+        return if (last == null || last.isWhitespace()) body else " $body"
     }
 }
 

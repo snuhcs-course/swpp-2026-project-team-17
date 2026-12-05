@@ -93,6 +93,12 @@ internal class WritingTarget private constructor(
         applyPlan(plan, result)
     }
 
+    /** Apply a plan computed from [expected] (big-key typing); the editor must still match it. */
+    fun applyEdit(plan: InsertionPlan, result: (WriteResult) -> Unit) {
+        if (pending || !unchanged() || plan.before != expected) { result(WriteResult.REJECTED); return }
+        applyPlan(plan, result)
+    }
+
     /** Include the compact composer container, not only the text's inner bounds. */
     fun protectedBounds(keyboardTop: Int): android.graphics.Rect {
         val bounds = android.graphics.Rect().also { editor.getBoundsInScreen(it) }

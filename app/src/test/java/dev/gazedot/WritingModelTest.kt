@@ -11,9 +11,9 @@ class WritingModelTest {
         for ((start, end) in listOf(0 to 2, 2 to 0)) {
             val before = editor(start = start, end = end)
             val plan = before.plan("도와주세요.")!!
-            assertEquals("기존도와주세요. 내용", plan.text)
-            assertEquals(8, plan.caret)
-            assertTrue(plan.confirmed(before.copy(text = plan.text, start = 8, end = 8)))
+            assertEquals("기존 도와주세요. 내용", plan.text)
+            assertEquals(9, plan.caret)
+            assertTrue(plan.confirmed(before.copy(text = plan.text, start = 9, end = 9)))
             assertFalse(plan.confirmed(before.copy(text = plan.text)))
         }
     }

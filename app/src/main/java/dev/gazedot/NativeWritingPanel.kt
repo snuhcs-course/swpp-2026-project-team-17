@@ -59,6 +59,12 @@ internal class NativeWritingPanel(
     private var heldByTouch = false
     private var heldByGaze = false
     private var blockedBounds: Rect? = null
+    /** Editor state right after this panel's own big-key edit; Hangul keeps composing only from there. */
+    private var composedAt: EditorSnapshot? = null
+    private var keyComposing = false
+    private val bigKeys = BigKeyboard(service, ::button,
+        forget = { prefix -> buttons.keys.filter { it.startsWith(prefix) }.toList().forEach(buttons::remove) },
+        onKey = ::typeKey)
     private val openedAt = SystemClock.uptimeMillis()
     private val observer: () -> Unit = { onGaze() }
     private val heartbeat = object : Runnable {
@@ -129,6 +135,7 @@ internal class NativeWritingPanel(
         }
         panel.visibility = View.INVISIBLE
         if (runCatching { manager.addView(panel, params) }.isFailure) { close(); return false }
+        if (!bigKeys.attach()) { close(); return false }
         NoTouchTelemetry.event("text_entry_open")
         TrackerState.raiseGazeOverlay?.invoke()
         TrackerState.observe(observer)
@@ -189,10 +196,11 @@ internal class NativeWritingPanel(
             phrasesSelected -> ""
             !last.validSelection || last.start != last.text.length || last.end != last.text.length -> "문장 끝에 커서를 두면 후보가 표시됩니다."
             !predictions.active -> predictions.message
-            last.text.isEmpty() -> "키보드로 내용을 입력해 주세요."
+            last.text.isEmpty() -> "아래 큰 키로 내용을 입력해 주세요."
             else -> predictions.message
         }
         status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE
+        buttons.filterKeys(bigKeys::isInputKey).values.forEach { it.isEnabled = !inFlight && !target.invalid }
         if (phrasesSelected) {
             if (candidates.childCount == 0) {
                 buttons.keys.filter { it.startsWith("candidate:") || it.startsWith("phrase:") }.toList().forEach(buttons::remove)
@@ -250,6 +258,20 @@ internal class NativeWritingPanel(
         target.insert(phrase, ::finishWrite)
     }
 
+    private fun typeKey(key: BigKey) {
+        if (inFlight || target.invalid) return
+        syncEditor()
+        if (closed || target.invalid) return
+        val composing = composedAt?.let { last.unchanged(it) } == true && keyComposing
+        val edit = BigKeyInput.plan(last, key, composing) ?: return
+        inFlight = true; renderCandidates()
+        target.applyEdit(edit.plan) { result ->
+            keyComposing = edit.composing
+            finishWrite(result, quiet = true)
+            composedAt = if (result == WriteResult.CONFIRMED) last else null
+        }
+    }
+
     private fun apply(candidate: WritingCandidate) {
         if (inFlight || target.invalid) return
         syncEditor()
@@ -259,14 +281,15 @@ internal class NativeWritingPanel(
         target.applyCandidate(candidate, ::finishWrite)
     }
 
-    private fun finishWrite(result: WriteResult) {
+    private fun finishWrite(result: WriteResult) = finishWrite(result, quiet = false)
+    private fun finishWrite(result: WriteResult, quiet: Boolean) {
         writeBegan?.let { NoTouchTelemetry.response("text_insert",it,result.name.lowercase()) };writeBegan=null
         if (closed) return
         inFlight = false
         when (result) {
             WriteResult.CONFIRMED -> {
                 last = target.expected; version++; submitInput()
-                showNotice("입력칸에 추가했어요.")
+                if (quiet) renderCandidates() else showNotice("입력칸에 추가했어요.")
             }
             WriteResult.REJECTED -> {
                 syncEditor()
@@ -289,6 +312,7 @@ internal class NativeWritingPanel(
                 .map { Rect().also(it::getBoundsInScreen) }.filter { !it.isEmpty }.minByOrNull { it.top }
         } finally { windows.forEach { it.recycle() } }
         if (keyboard == null) { close(); return }
+        bigKeys.place(keyboard)
         val screen = DisplaySpace.bounds(service)
         val editorBounds = target.protectedBounds(keyboard.top)
         val editorTop = editorBounds.top
@@ -350,7 +374,7 @@ internal class NativeWritingPanel(
         val x = ((gaze?.x ?: 0.0) * display.width()).toInt()
         val y = ((gaze?.y ?: 0.0) * display.height()).toInt()
         fun inside(view: View): Boolean = screenBounds(view)?.contains(x, y) == true
-        val owns = valid && inside(panel)
+        val owns = valid && (inside(panel) || inside(bigKeys.root))
         // Outside the panel the real keyboard keeps normal gaze click handling.
         TrackerState.writingOwnsInput = owns
         if (!owns) blockedBounds = null
@@ -374,9 +398,11 @@ internal class NativeWritingPanel(
     }
     fun close() {
         if (closed) return
+        android.util.Log.w("NTDIAG", "panel close", Throwable())
         closed = true; main.removeCallbacksAndMessages(null); TrackerState.unobserve(observer)
         predictions.close(); target.close()
         if (panel.isAttachedToWindow) runCatching { manager.removeView(panel) }
+        bigKeys.detach()
         TrackerState.writingOwnsInput = false; TrackerState.localDwellProgress = 0f
         TrackerState.cancelActions?.invoke(); onClosed()
     }
