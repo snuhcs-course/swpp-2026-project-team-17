@@ -23,6 +23,7 @@ import android.view.animation.LinearInterpolator
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -347,36 +348,41 @@ internal class PostCalibrationTutorialView(
                 scrollStatus = text("", 15, 500)
                 column.addView(scrollBadge(ScrollDirection.UP), LinearLayout.LayoutParams(-1, -2))
                 val frame = FrameLayout(context).apply { tag = "scroll-demo"; setBackgroundColor(Color.rgb(245, 247, 251)) }
+                val practiceWidth = (displayWidth * 1.8).toInt()
+                val practiceHeight = maxOf(practiceWidth, (displayHeight * .6).toInt())
                 val panel = ScrollView(context).apply {
                     isFillViewport = true
-                    // HorizontalScrollView measures its child with UNSPECIFIED width.
-                    // A LayoutParams width alone does not guarantee horizontal overflow.
-                    minimumWidth = (displayWidth * 1.8).toInt()
+                    minimumWidth = practiceWidth
                 }
                 val horizontal = HorizontalScrollView(context).apply { isFillViewport = true }
-                val rows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-                repeat(16) { index ->
-                    val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-                    repeat(4) { column ->
-                        row.addView(label("연습 ${index + 1} · ${column + 1}", 500).apply {
-                            textSize = 18f; setPadding(0, 20, 0, 20)
-                        }, LinearLayout.LayoutParams(0, -2, 1f))
-                    }
-                    rows.addView(row, LinearLayout.LayoutParams(-1, -2))
+                val practiceLogo = ImageView(context).apply {
+                    setImageResource(R.drawable.notouch_logo)
+                    contentDescription = "NoTouch 눈 로고"
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    val sidePadding = displayWidth / 4
+                    setPadding(sidePadding, 0, sidePadding, 0)
                 }
-                panel.addView(rows)
+                panel.addView(practiceLogo, LayoutParams(practiceWidth, practiceHeight))
                 horizontal.addView(panel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
                 frame.addView(horizontal, LayoutParams(-1, -1))
                 column.addView(frame, LinearLayout.LayoutParams(-1, 190))
                 column.addView(scrollBadge(ScrollDirection.DOWN), LinearLayout.LayoutParams(-1, -2))
                 scrollPanel = panel
                 horizontalPanel = horizontal
-                panel.post {
-                    if (!closed && scrollPanel === panel) {
-                        panel.scrollTo(0, (rows.height - panel.height).coerceAtLeast(0) / 2)
-                        horizontal.scrollTo((panel.width - horizontal.width).coerceAtLeast(0) / 2, 0)
+                // Start centered so the user can practice both up and down immediately.
+                horizontal.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+                    override fun onLayoutChange(
+                        view: View, left: Int, top: Int, right: Int, bottom: Int,
+                        oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int,
+                    ) {
+                        if (view.width == 0 || panel.height == 0) return
+                        view.removeOnLayoutChangeListener(this)
+                        if (!closed && scrollPanel === panel) {
+                            panel.scrollTo(0, (practiceLogo.height - panel.height).coerceAtLeast(0) / 2)
+                            horizontal.scrollTo((panel.width - horizontal.width).coerceAtLeast(0) / 2, 0)
+                        }
                     }
-                }
+                })
                 updateScrollStatus()
             }
             Step.FINISHED -> {
