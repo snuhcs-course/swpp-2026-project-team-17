@@ -38,8 +38,27 @@ internal class PostCalibrationTutorialView(
     private var step = Step.CALIBRATED
     private var closed = false
     private var lastFrameAt=0L
+    private val ink = Color.rgb(17, 18, 70)
+    private val font = resources.getFont(R.font.geologica)
     private val exitButton = Button(context).apply {
         text="튜토리얼 건너뛰기"
+        isAllCaps = false
+        setTextColor(ink)
+        typeface = font
+        fontVariationSettings = "'wght' 500"
+        minWidth = 0
+        minimumWidth = 0
+        minHeight = 0
+        minimumHeight = 0
+        val density = resources.displayMetrics.density
+        textSize = 14f
+        setPadding((12 * density).toInt(), (6 * density).toInt(),
+            (12 * density).toInt(), (6 * density).toInt())
+        background = GradientDrawable().apply {
+            setColor(Color.rgb(221, 221, 224))
+            cornerRadius = 18 * density
+        }
+        elevation = 0f
         setOnClickListener { close(); onFinished(step == Step.FINISHED) }
     }
     private val dwell = TutorialDwell()
@@ -47,8 +66,6 @@ internal class PostCalibrationTutorialView(
     private val retryGesture = EyeGestureDetector()
     private val scrolling = ScrollController(useBars=true)
     private var practice = ScrollPractice()
-    private val ink = Color.rgb(17, 18, 70)
-    private val font = resources.getFont(R.font.geologica)
     private val column = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
@@ -87,7 +104,7 @@ internal class PostCalibrationTutorialView(
             updateLayout()
             insets
         }
-        addView(exitButton, LayoutParams(-1, -2, Gravity.BOTTOM))
+        addView(exitButton, LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
         showStep(Step.CALIBRATED)
     }
 
@@ -309,7 +326,7 @@ internal class PostCalibrationTutorialView(
             Step.SCROLL -> {
                 practice = ScrollPractice()
                 text("이제 시선으로 화면을 스크롤해 볼까요?", 23)
-                text("화면 위쪽 가장자리와 아래쪽 내비게이션 바 바로 위를 바라보면 얇은 바가 나타납니다. 바에 시선을 유지하면 스크롤됩니다.", 18)
+                text("화면 맨 위쪽과 맨 아래쪽 가장자리를 바라보면 얇은 바가 나타납니다. 바에 시선을 유지하면 스크롤됩니다.", 18)
                 text("바의 진행 표시가 차면 스크롤됩니다. 시선을 가운데로 옮기면 추가 스크롤이 멈춥니다.", 16, 500)
                 text("위·아래로 한 번씩 스크롤하면 완료됩니다.", 18)
                 text("위쪽 바: 위로 · 아래쪽 바: 아래로 · 중앙: 정지", 14, 500)
@@ -379,9 +396,16 @@ internal class PostCalibrationTutorialView(
         logo.setTextSize(TypedValue.COMPLEX_UNIT_PX, 24 * scale)
         (logo.layoutParams as LayoutParams).apply { leftMargin = px(24); topMargin = px(24) }
             .also { logo.layoutParams = it }
+        (exitButton.layoutParams as LayoutParams).apply {
+            topMargin = px(24)
+            marginEnd = px(24)
+        }.also { exitButton.layoutParams = it }
         val sideSpace = if (step == Step.SCROLL) 40 else if (step == Step.CALIBRATED || step == Step.FINISHED) 48 else 80
         column.layoutParams = LayoutParams(availableWidth - px(sideSpace), -2, Gravity.CENTER)
         column.translationY = if (step == Step.CALIBRATED) -availableHeight * .04f else 0f
+        exitButton.setTextSize(TypedValue.COMPLEX_UNIT_PX, 14 * scale)
+        exitButton.setPadding(px(12), px(6), px(12), px(6))
+        (exitButton.background as? GradientDrawable)?.cornerRadius = px(18).toFloat()
         for (i in 0 until column.childCount) {
             val child = column.getChildAt(i)
             val params = child.layoutParams as LinearLayout.LayoutParams
