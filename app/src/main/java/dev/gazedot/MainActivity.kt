@@ -357,7 +357,8 @@ class MainActivity : ComponentActivity() {
         val disabled = Color.rgb(153, 158, 165)
         listOf(cameraButton, calibrationButton, restartTutorialButton, stopButton).forEach { button ->
             val drawable = button.background.mutate() as android.graphics.drawable.GradientDrawable
-            drawable.setColor(if (button.isEnabled) Color.rgb(6, 108, 236) else disabled)
+            val enabledColor = if (button === stopButton) Color.rgb(188, 54, 33) else Color.rgb(6, 108, 236)
+            drawable.setColor(if (button.isEnabled) enabledColor else disabled)
         }
     }
 
