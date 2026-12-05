@@ -48,19 +48,25 @@ class MainActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private val homeTargets = mutableListOf<View>()
     private val homeDwell = TutorialDwell()
+    private val homeScrollBar = EdgeScrollBar(verticalOnly = true)
+    private lateinit var homeScrollView: ScrollView
+    private var lastHomeScrollFrame = 0L
     private var homeTarget: View? = null
     private var selectedHomeTarget: View? = null
     private val homeFreshness = object : Runnable {
         override fun run() {
             if (calibration == null && tutorial == null) {
-                homeDwell.expire(SystemClock.uptimeMillis())
+                val now = SystemClock.uptimeMillis()
+                homeDwell.expire(now)
                 TrackerState.localDwellProgress = homeDwell.progress
+                if (lastHomeScrollFrame != 0L && now - lastHomeScrollFrame > 500L) resetHomeScroll()
             }
             handler.postDelayed(this, 50)
         }
     }
     private fun showCalibrationTutorial(startAtClickPractice: Boolean = false) {
         if(!TrackerState.running) { showHome(); return }
+        resetHomeScroll()
         val bounds=DisplaySpace.bounds(this)
         tutorial=PostCalibrationTutorialView(this,bounds.width(),bounds.height(),
             onRecalibrate={startCalibration()}, onFinished={ _ ->
@@ -153,6 +159,7 @@ class MainActivity : ComponentActivity() {
         handler.removeCallbacks(recoveryRequest)
         recoveryAction = null
         homeDwell.reset()
+        resetHomeScroll()
         TrackerState.localDwellProgress = 0f
         TrackerState.listener = null
         super.onPause()
@@ -180,6 +187,7 @@ class MainActivity : ComponentActivity() {
         TrackerState.clearCoordinates()
         homeTargets.clear()
         homeDwell.reset()
+        resetHomeScroll()
         homeTarget = null
         selectedHomeTarget = null
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -203,8 +211,10 @@ class MainActivity : ComponentActivity() {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(24), 0, dp(24), dp(16))
         }
-        val scroll = ScrollView(this).apply { isFillViewport = true; addView(content) }
-        root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        homeScrollView = ScrollView(this).apply { isFillViewport = true; addView(content) }
+        root.addView(homeScrollView, FrameLayout.LayoutParams(-1, -1))
+        homeScrollBar.setBottomBand(BottomScrollBand.forDisplay(
+            DisplaySpace.bounds(this).height(), DisplaySpace.navigationBarBottomInset(this), density))
         root.setOnApplyWindowInsetsListener { _, insets ->
             @Suppress("DEPRECATION")
             root.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
@@ -366,8 +376,9 @@ class MainActivity : ComponentActivity() {
         val now = SystemClock.uptimeMillis()
         val valid = TrackerState.running && TrackerState.controls && TrackerState.fault == null &&
             !TrackerState.helpVisible && !TrackerState.collecting && !TrackerState.speaking && gaze?.fresh(now) == true
+        val scrolling = updateHomeScroll(if (valid) gaze else null, now)
         val bounds = DisplaySpace.bounds(this)
-        val target = if (!valid) null else homeTargets.firstOrNull { view ->
+        val target = if (!valid || scrolling) null else homeTargets.firstOrNull { view ->
             val visible = Rect()
             val location = IntArray(2)
             view.getLocationOnScreen(location)
@@ -388,6 +399,34 @@ class MainActivity : ComponentActivity() {
             TrackerState.localDwellProgress = 0f
             target.performClick()
         }
+    }
+
+    private fun resetHomeScroll() {
+        lastHomeScrollFrame = 0L
+        homeScrollBar.reset()
+        TrackerState.localScrollMode = false
+        TrackerState.localBarDirection = null
+        TrackerState.localBarProgress = 0f
+    }
+
+    private fun updateHomeScroll(gaze: ScreenGaze?, now: Long): Boolean {
+        if (gaze == null || TrackerState.model == null || TrackerState.eyeState != EyeState.OPEN ||
+            (!homeScrollView.canScrollVertically(-1) && !homeScrollView.canScrollVertically(1))
+        ) {
+            resetHomeScroll()
+            return false
+        }
+        if (gaze.uptimeMillis <= lastHomeScrollFrame) return homeScrollBar.ownsInput
+        lastHomeScrollFrame = gaze.uptimeMillis
+        val direction = homeScrollBar.update(gaze.uptimeMillis, now, TrackerState.eyeState, gaze.x to gaze.y)
+        TrackerState.localScrollMode = homeScrollBar.ownsInput
+        TrackerState.localBarDirection = homeScrollBar.direction
+        TrackerState.localBarProgress = homeScrollBar.progress
+        if (direction != null) {
+            val distance = (homeScrollView.height * ScrollSettings.DISTANCE_FRACTION).toInt().coerceAtLeast(1)
+            homeScrollView.smoothScrollBy(0, direction.dy * distance)
+        }
+        return homeScrollBar.ownsInput
     }
 
     private fun homeStatus(): String {
@@ -450,6 +489,7 @@ class MainActivity : ComponentActivity() {
         tutorial?.close()
         tutorial = null
         homeDwell.reset()
+        resetHomeScroll()
         val session = TrackerState.beginCalibration()
         NoTouchTelemetry.event("calibration_start")
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

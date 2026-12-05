@@ -15,7 +15,7 @@ internal data class BottomScrollBand(val startFraction: Double, val endFraction:
 }
 
 /** Thin visible strip with a wider gaze hit region. No motion survives invalid input. */
-class EdgeScrollBar {
+class EdgeScrollBar(private val verticalOnly: Boolean = false) {
     var direction:ScrollDirection?=null; private set
     var ownsInput=false; private set
     var progress=0f; private set
@@ -38,8 +38,8 @@ class EdgeScrollBar {
         val next=when {
             p.first in .1.. .9 && p.second in 0.0.. .06 -> ScrollDirection.UP
             p.first in .1.. .9 && p.second >= downStart && p.second <= downEnd -> ScrollDirection.DOWN
-            p.second in .1.. .9 && p.first in 0.0.. .06 -> ScrollDirection.LEFT
-            p.second in .1.. .9 && p.first in .94.. 1.0 -> ScrollDirection.RIGHT
+            !verticalOnly && p.second in .1.. .9 && p.first in 0.0.. .06 -> ScrollDirection.LEFT
+            !verticalOnly && p.second in .1.. .9 && p.first in .94.. 1.0 -> ScrollDirection.RIGHT
             else -> null // corners deliberately have no competing directions
         }
         ownsInput=next!=null
