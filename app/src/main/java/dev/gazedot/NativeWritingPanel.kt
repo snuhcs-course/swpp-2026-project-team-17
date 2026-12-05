@@ -132,6 +132,8 @@ internal class NativeWritingPanel(
     }
 
     fun show(): Boolean {
+        // An empty editor opens on saved sentences: a reply can be sent without typing anything first.
+        phrasesSelected = WritingTabs.opensOnPhrases(last.text); updateTabs()
         renderCandidates()
         val params = WindowManager.LayoutParams(DisplaySpace.bounds(service).width() - dp(16), dp(240),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -187,9 +189,16 @@ internal class NativeWritingPanel(
         val current = target.current() ?: run { close(); return }
         if (!last.unchanged(current)) {
             // Native typing and selection changes are expected; the actual node stays bound.
+            val before = last.text
             last = current; target.expected = current; version++
             dwell.screenChanged(); submitInput()
+            followText(before)
         }
+    }
+
+    /** Text starting → 예측 후보; editor emptied (e.g. after sending) → 자주 쓰는 문장. Manual tab choices stay otherwise. */
+    private fun followText(before: String) {
+        WritingTabs.follow(before, last.text, phrasesSelected)?.let(::selectTab)
     }
     private fun submitInput() {
         val atEnd = last.validSelection && last.start == last.text.length && last.end == last.text.length
@@ -318,7 +327,9 @@ internal class NativeWritingPanel(
         inFlight = false
         when (result) {
             WriteResult.CONFIRMED -> {
+                val before = last.text
                 last = target.expected; version++; submitInput()
+                followText(before)
                 if (quiet) renderCandidates() else showNotice("입력칸에 추가했어요.")
             }
             WriteResult.REJECTED -> {

@@ -1,13 +1,23 @@
 package dev.gazedot
 
 internal object WritingPhrases {
-    // Stable, row-major order; these are an AAC-inspired starting set, not a frequency ranking.
-    val defaults = listOf("도와주세요.", "다음에 연락드릴게요.", "잠시만 기다려 주세요.", "네, 알겠습니다.", "아니요, 괜찮습니다.", "감사합니다.")
+    // Stable, row-major order; the most common replies come first so they need no scrolling.
+    val defaults = listOf("감사합니다.", "네, 알겠습니다.", "도와주세요.", "잠시만 기다려 주세요.", "아니요, 괜찮습니다.", "다음에 연락드릴게요.")
     val categories = linkedMapOf(
         "인사·연락" to listOf("안녕하세요.", "다음에 연락드릴게요.", "지금 통화하기 어렵습니다.", "잘 지내고 있어요."),
         "도움 요청" to listOf("도와주세요.", "잠시만 기다려 주세요.", "물 좀 주세요.", "이동을 도와주세요."),
         "일상 표현" to listOf("네, 알겠습니다.", "아니요, 괜찮습니다.", "감사합니다.", "잠시 쉬고 싶어요."),
     )
+}
+
+/** Which panel tab follows the editor: saved sentences while empty, predictions once text starts. */
+internal object WritingTabs {
+    fun opensOnPhrases(text: String) = text.isEmpty()
+    /** The tab to switch to (true = 자주 쓰는 문장), or null to keep the user's current tab. */
+    fun follow(before: String, after: String, phrasesSelected: Boolean): Boolean? {
+        val empty = after.isEmpty()
+        return if (before.isEmpty() != empty && phrasesSelected != empty) empty else null
+    }
 }
 
 internal data class EditorSnapshot(
