@@ -34,6 +34,33 @@ internal object MessagingEditors {
             !(inputClass == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
     }
 
+    /**
+     * The chat input of the active window even when it is not focused yet: the focused editor if any,
+     * otherwise the first visible, enabled, writable text field. Caller recycles the node.
+     */
+    @Suppress("DEPRECATION")
+    fun findEditor(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { focus ->
+            if (focus.isEditable) return focus
+            focus.recycle()
+        }
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        for (i in 0 until root.childCount) root.getChild(i)?.let(queue::addLast)
+        var found: AccessibilityNodeInfo? = null
+        var visited = 0
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            if (found == null && visited++ < 400) {
+                val pkg = node.packageName?.toString()
+                if (node.isEditable && node.isEnabled && node.isVisibleToUser && pkg != null &&
+                    writable(pkg, node.isPassword, node.inputType)) { found = node; continue }
+                for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
+            }
+            node.recycle()
+        }
+        return found
+    }
+
     fun snapshot(editor: AccessibilityNodeInfo, onFailure: (String) -> Unit = {}): EditorSnapshot? {
         fun reject(message: String): EditorSnapshot? { onFailure(message); return null }
         val pkg = editor.packageName?.toString()
@@ -91,6 +118,38 @@ internal class WritingTarget private constructor(
         if (pending || !unchanged()) { result(WriteResult.REJECTED); return }
         val plan = expected.candidatePlan(candidate) ?: run { result(WriteResult.REJECTED); return }
         applyPlan(plan, result)
+    }
+
+    /** Apply a plan computed from [expected] (big-key typing); the editor must still match it. */
+    fun applyEdit(plan: InsertionPlan, result: (WriteResult) -> Unit) {
+        if (pending || !unchanged() || plan.before != expected) { result(WriteResult.REJECTED); return }
+        applyPlan(plan, result)
+    }
+
+    /**
+     * Move only the real editor's caret (ACTION_SET_SELECTION); the text itself is never rewritten.
+     * CONFIRMED once the editor reports the same text with the caret at [to]; REJECTED if the app ignores it.
+     */
+    fun moveCaret(to: Int, result: (WriteResult) -> Unit) {
+        if (pending || !unchanged() || to !in 0..expected.text.length) { result(WriteResult.REJECTED); return }
+        pending = true
+        val before = expected
+        setSelection(to)
+        val deadline = SystemClock.uptimeMillis() + 600
+        fun check() {
+            if (closed) return
+            val actual = current()
+            when {
+                actual != null && actual.text == before.text && actual.start == to && actual.end == to -> {
+                    pending = false; expected = actual; result(WriteResult.CONFIRMED)
+                }
+                actual == null || actual.text != before.text || SystemClock.uptimeMillis() >= deadline -> {
+                    pending = false; result(WriteResult.REJECTED)
+                }
+                else -> main.postDelayed({ check() }, 50)
+            }
+        }
+        main.post { check() }
     }
 
     /** Include the compact composer container, not only the text's inner bounds. */

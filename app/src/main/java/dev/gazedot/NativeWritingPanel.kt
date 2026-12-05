@@ -22,7 +22,8 @@ import android.widget.ScrollView
 internal class NativeWritingPanel(
     private val service: ControlAccessibilityService,
     private val target: WritingTarget,
-    private val onClosed: () -> Unit,
+    /** Called once; true when the user chose 닫기 (not when the screen or keyboard went away). */
+    private val onClosed: (byUser: Boolean) -> Unit,
 ) {
     private val manager = service.getSystemService(WindowManager::class.java)
     private val main = Handler(Looper.getMainLooper())
@@ -51,6 +52,7 @@ internal class NativeWritingPanel(
     private var notice: String? = null
     private var noticeUntil = 0L
     private var closed = false
+    private var closedByUser = false
     private var inFlight = false
     private var windowOffsetY = 0
     private var version = 0L
@@ -59,6 +61,12 @@ internal class NativeWritingPanel(
     private var heldByTouch = false
     private var heldByGaze = false
     private var blockedBounds: Rect? = null
+    /** Editor state right after this panel's own big-key edit; Hangul keeps composing only from there. */
+    private var composedAt: EditorSnapshot? = null
+    private var keyComposing = false
+    private val bigKeys = BigKeyboard(service, ::button,
+        forget = { prefix -> buttons.keys.filter { it.startsWith(prefix) }.toList().forEach(buttons::remove) },
+        onKey = ::typeKey)
     private val openedAt = SystemClock.uptimeMillis()
     private val observer: () -> Unit = { onGaze() }
     private val heartbeat = object : Runnable {
@@ -81,7 +89,16 @@ internal class NativeWritingPanel(
         // Online prediction is always on now; drop the old opt-in record.
         prefs.edit().remove("pending").remove("consent").apply()
         val header = row().apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
-        closeButton = button("close", "닫기", header) { close() }
+        // Large caret buttons in the existing header row, left of 닫기, so the panel does not grow.
+        button("cursor:left", "◀", header) { moveCaret(-1) }.apply { textSize = 22f }
+        // Non-selectable label between the arrows so their purpose is clear at a glance.
+        header.addView(text("커서", 16f).apply {
+            gravity = Gravity.CENTER; setPadding(dp(4), 0, dp(4), 0)
+        }, LinearLayout.LayoutParams(-2, -2))
+        button("cursor:right", "▶", header) { moveCaret(1) }.apply { textSize = 22f }
+        // Wide gap so a caret move is not mistaken for 닫기.
+        header.addView(View(service), LinearLayout.LayoutParams(dp(32), 1))
+        closeButton = button("close", "닫기", header) { closedByUser = true; close() }
         closeButton.layoutParams = LinearLayout.LayoutParams(dp(if (service.resources.configuration.fontScale >= 1.3f) 96 else 72), -2)
         panel.addView(header)
         button("tab:candidates", "예측 후보", tabs) { selectTab(false) }
@@ -117,6 +134,8 @@ internal class NativeWritingPanel(
     }
 
     fun show(): Boolean {
+        // An empty editor opens on saved sentences: a reply can be sent without typing anything first.
+        phrasesSelected = WritingTabs.opensOnPhrases(last.text); updateTabs()
         renderCandidates()
         val params = WindowManager.LayoutParams(DisplaySpace.bounds(service).width() - dp(16), dp(240),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -129,6 +148,7 @@ internal class NativeWritingPanel(
         }
         panel.visibility = View.INVISIBLE
         if (runCatching { manager.addView(panel, params) }.isFailure) { close(); return false }
+        if (!bigKeys.attach()) { close(); return false }
         NoTouchTelemetry.event("text_entry_open")
         TrackerState.raiseGazeOverlay?.invoke()
         TrackerState.observe(observer)
@@ -171,9 +191,16 @@ internal class NativeWritingPanel(
         val current = target.current() ?: run { close(); return }
         if (!last.unchanged(current)) {
             // Native typing and selection changes are expected; the actual node stays bound.
+            val before = last.text
             last = current; target.expected = current; version++
             dwell.screenChanged(); submitInput()
+            followText(before)
         }
+    }
+
+    /** Text starting → 예측 후보; editor emptied (e.g. after sending) → 자주 쓰는 문장. Manual tab choices stay otherwise. */
+    private fun followText(before: String) {
+        WritingTabs.follow(before, last.text, phrasesSelected)?.let(::selectTab)
     }
     private fun submitInput() {
         val atEnd = last.validSelection && last.start == last.text.length && last.end == last.text.length
@@ -189,10 +216,12 @@ internal class NativeWritingPanel(
             phrasesSelected -> ""
             !last.validSelection || last.start != last.text.length || last.end != last.text.length -> "문장 끝에 커서를 두면 후보가 표시됩니다."
             !predictions.active -> predictions.message
-            last.text.isEmpty() -> "키보드로 내용을 입력해 주세요."
+            last.text.isEmpty() -> "아래 큰 키로 내용을 입력해 주세요."
             else -> predictions.message
         }
         status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE
+        buttons.filterKeys { bigKeys.isInputKey(it) || it.startsWith("cursor:") }.values
+            .forEach { it.isEnabled = !inFlight && !target.invalid }
         if (phrasesSelected) {
             if (candidates.childCount == 0) {
                 buttons.keys.filter { it.startsWith("candidate:") || it.startsWith("phrase:") }.toList().forEach(buttons::remove)
@@ -250,6 +279,40 @@ internal class NativeWritingPanel(
         target.insert(phrase, ::finishWrite)
     }
 
+    private fun typeKey(key: BigKey) {
+        if (inFlight || target.invalid) return
+        syncEditor()
+        if (closed || target.invalid) return
+        val composing = composedAt?.let { last.unchanged(it) } == true && keyComposing
+        val edit = BigKeyInput.plan(last, key, composing) ?: return
+        inFlight = true; renderCandidates()
+        target.applyEdit(edit.plan) { result ->
+            keyComposing = edit.composing
+            finishWrite(result, quiet = true)
+            composedAt = if (result == WriteResult.CONFIRMED) last else null
+        }
+    }
+
+    private fun moveCaret(direction: Int) {
+        if (inFlight || target.invalid) return
+        syncEditor()
+        if (closed || target.invalid) return
+        val to = last.caretMoved(direction) ?: return
+        inFlight = true; renderCandidates()
+        target.moveCaret(to) { result -> if (!closed) caretMoved(result) }
+    }
+
+    private fun caretMoved(result: WriteResult) {
+        inFlight = false
+        composedAt = null
+        if (result == WriteResult.CONFIRMED) {
+            last = target.expected; version++; submitInput(); renderCandidates()
+        } else {
+            syncEditor()
+            showNotice("이 입력칸에서는 커서를 옮기지 못했어요. 입력 내용은 그대로예요.")
+        }
+    }
+
     private fun apply(candidate: WritingCandidate) {
         if (inFlight || target.invalid) return
         syncEditor()
@@ -259,14 +322,17 @@ internal class NativeWritingPanel(
         target.applyCandidate(candidate, ::finishWrite)
     }
 
-    private fun finishWrite(result: WriteResult) {
+    private fun finishWrite(result: WriteResult) = finishWrite(result, quiet = false)
+    private fun finishWrite(result: WriteResult, quiet: Boolean) {
         writeBegan?.let { NoTouchTelemetry.response("text_insert",it,result.name.lowercase()) };writeBegan=null
         if (closed) return
         inFlight = false
         when (result) {
             WriteResult.CONFIRMED -> {
+                val before = last.text
                 last = target.expected; version++; submitInput()
-                showNotice("입력칸에 추가했어요.")
+                followText(before)
+                if (quiet) renderCandidates() else showNotice("입력칸에 추가했어요.")
             }
             WriteResult.REJECTED -> {
                 syncEditor()
@@ -289,6 +355,7 @@ internal class NativeWritingPanel(
                 .map { Rect().also(it::getBoundsInScreen) }.filter { !it.isEmpty }.minByOrNull { it.top }
         } finally { windows.forEach { it.recycle() } }
         if (keyboard == null) { close(); return }
+        bigKeys.place(keyboard)
         val screen = DisplaySpace.bounds(service)
         val editorBounds = target.protectedBounds(keyboard.top)
         val editorTop = editorBounds.top
@@ -350,7 +417,7 @@ internal class NativeWritingPanel(
         val x = ((gaze?.x ?: 0.0) * display.width()).toInt()
         val y = ((gaze?.y ?: 0.0) * display.height()).toInt()
         fun inside(view: View): Boolean = screenBounds(view)?.contains(x, y) == true
-        val owns = valid && inside(panel)
+        val owns = valid && (inside(panel) || inside(bigKeys.root))
         // Outside the panel the real keyboard keeps normal gaze click handling.
         TrackerState.writingOwnsInput = owns
         if (!owns) blockedBounds = null
@@ -374,10 +441,12 @@ internal class NativeWritingPanel(
     }
     fun close() {
         if (closed) return
+        android.util.Log.w("NTDIAG", "panel close", Throwable())
         closed = true; main.removeCallbacksAndMessages(null); TrackerState.unobserve(observer)
         predictions.close(); target.close()
         if (panel.isAttachedToWindow) runCatching { manager.removeView(panel) }
+        bigKeys.detach()
         TrackerState.writingOwnsInput = false; TrackerState.localDwellProgress = 0f
-        TrackerState.cancelActions?.invoke(); onClosed()
+        TrackerState.cancelActions?.invoke(); onClosed(closedByUser)
     }
 }
