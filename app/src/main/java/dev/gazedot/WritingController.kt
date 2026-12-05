@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 
 /**
@@ -26,8 +27,10 @@ internal class WritingController(private val service: ControlAccessibilityServic
     private var promptTarget: WritingTarget? = null
     private var opening: Runnable? = null
     private var closed = false
-    /** Texting-app editor whose panel was just closed; not reopened until focus leaves it or the keyboard hides. */
-    private var suppressed: EditorKey? = null
+    /** App where the user chose 닫기; its "AI 텍스팅 열기" button stays top-right until the user leaves the app. */
+    private var closedPackage: String? = null
+    /** Chat inputs already focused automatically, so hiding the keyboard does not make it pop up again. */
+    private var autoFocused: EditorKey? = null
     private val observer: () -> Unit = { onGaze() }
     private val heartbeat = object : Runnable {
         override fun run() {
@@ -56,22 +59,48 @@ internal class WritingController(private val service: ControlAccessibilityServic
             removePrompt(); return
         }
         val pkg = foregroundPackage()
-        if (pkg == null || pkg == service.packageName || !WritingTarget.keyboardVisible(service)) {
-            suppressed = null; removePrompt(); return
+        if (pkg == null || pkg == service.packageName) { removePrompt(); return }
+        if (closedPackage != null && closedPackage != pkg) closedPackage = null
+        // After 닫기 the reopen button stays, whatever the keyboard or input field is doing.
+        if (closedPackage == pkg) { showPrompt(null, EditorKey(pkg, -1, 0)); return }
+        if (!WritingTarget.keyboardVisible(service)) {
+            if (MessagingEditors.supportsPackage(pkg)) openChatInput(pkg) else removePrompt()
+            return
         }
         val target = runCatching { WritingTarget.capture(service) }.getOrNull()
-            ?: run { suppressed = null; removePrompt(); return }
+            ?: run { removePrompt(); return }
         val key = target.key
         if (key.packageName != pkg) { target.close(); removePrompt(); return }
         if (MessagingEditors.supportsPackage(pkg)) {
-            // Texting apps open automatically; after 닫기 the button lets the user reopen it in the same field.
-            if (key == suppressed) { showPrompt(target, key); return }
+            // Texting apps open automatically.
             removePrompt()
-            suppressed = null
             showPanel(target, key)
         } else {
             showPrompt(target, key)
         }
+    }
+
+    /**
+     * Entering a chat room: focus its input once so the keyboard and the panel open without a touch.
+     * If the keyboard is hidden again afterwards, show the reopen button instead of forcing it back.
+     */
+    @Suppress("DEPRECATION")
+    private fun openChatInput(pkg: String) {
+        val root = service.rootInActiveWindow ?: run { removePrompt(); return }
+        try {
+            val editor = MessagingEditors.findEditor(root) ?: run { removePrompt(); return }
+            try {
+                val key = EditorKey(pkg, editor.windowId, editor.hashCode())
+                if (key != autoFocused) {
+                    autoFocused = key
+                    removePrompt()
+                    editor.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                    editor.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                } else {
+                    showPrompt(null, EditorKey(pkg, -1, 0))
+                }
+            } finally { editor.recycle() }
+        } finally { root.recycle() }
     }
 
     @Suppress("DEPRECATION")
@@ -80,8 +109,9 @@ internal class WritingController(private val service: ControlAccessibilityServic
         return try { active.packageName?.toString() } finally { active.recycle() }
     }
 
-    private fun showPrompt(target: WritingTarget, key: EditorKey) {
-        if (prompt != null && promptKey == key) { target.close(); return }
+    /** [target] is null for the app-wide reopen button; pressing it finds the chat input itself. */
+    private fun showPrompt(target: WritingTarget?, key: EditorKey) {
+        if (prompt != null && promptKey == key) { target?.close(); return }
         removePrompt()
         val entry = RecoveryUi.button(service, "AI 텍스팅 열기") {
             dwell.selected("entry")
@@ -103,7 +133,7 @@ internal class WritingController(private val service: ControlAccessibilityServic
         if (runCatching { manager.addView(entry, params) }.isSuccess) {
             prompt = entry; promptKey = key; promptTarget = target
             dwell.screenChanged(); TrackerState.raiseGazeOverlay?.invoke()
-        } else target.close()
+        } else target?.close()
     }
 
     private fun removePrompt() {
@@ -116,12 +146,15 @@ internal class WritingController(private val service: ControlAccessibilityServic
     }
 
     /**
-     * Reopen for the field the button belongs to. On some phones touching the overlay hides the keyboard,
-     * so click the editor again and wait briefly for the keyboard before showing the panel.
+     * Reopen for the field the button belongs to (or, for the app-wide button, the app's chat input).
+     * On some phones touching the overlay hides the keyboard, so click the editor again and wait briefly
+     * for the keyboard before showing the panel.
      */
     private fun openFromPrompt() {
         val expected = promptKey ?: return
         if (opening != null) return
+        val anyEditor = expected.windowId == -1
+        if (anyEditor) closedPackage = null
         val deadline = SystemClock.uptimeMillis() + 2_000
         var lastPoke = 0L
         val check = object : Runnable {
@@ -130,13 +163,14 @@ internal class WritingController(private val service: ControlAccessibilityServic
                 val now = SystemClock.uptimeMillis()
                 if (!WritingTarget.keyboardVisible(service)) {
                     // The keyboard can hide a moment after the tap; click the editor again at most every 400 ms.
-                    if (now - lastPoke >= 400) { lastPoke = now; promptTarget?.reactivate() }
+                    if (now - lastPoke >= 400) { lastPoke = now; if (anyEditor) focusChatInput() else promptTarget?.reactivate() }
                 } else {
                     val target = runCatching { WritingTarget.capture(service) }.getOrNull()
-                    if (target != null && target.key == expected) {
-                        opening = null; showPanel(target, expected); return
+                    if (target != null && (target.key == expected || anyEditor && target.key.packageName == expected.packageName)) {
+                        opening = null; showPanel(target, target.key); return
                     }
                     target?.close()
+                    if (anyEditor && now - lastPoke >= 400) { lastPoke = now; focusChatInput() }
                 }
                 if (now >= deadline) { opening = null; removePrompt(); return }
                 main.postDelayed(this, 75)
@@ -145,6 +179,18 @@ internal class WritingController(private val service: ControlAccessibilityServic
         opening = check
         // Let a keyboard that is about to hide from the tap do so before checking.
         main.postDelayed(check, 250)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun focusChatInput() {
+        val root = service.rootInActiveWindow ?: return
+        try {
+            val editor = MessagingEditors.findEditor(root) ?: return
+            try {
+                editor.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                editor.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            } finally { editor.recycle() }
+        } finally { root.recycle() }
     }
 
     private fun onGaze() {
@@ -171,10 +217,11 @@ internal class WritingController(private val service: ControlAccessibilityServic
 
     private fun showPanel(target: WritingTarget, key: EditorKey) {
         removePrompt()
-        val panel = NativeWritingPanel(service, target) {
+        autoFocused = key
+        val panel = NativeWritingPanel(service, target) { byUser ->
             nativePanel = null; dwell.screenChanged()
-            // Texting apps: no auto-reopen for this editor until focus leaves it (the button shows instead).
-            if (MessagingEditors.supportsPackage(key.packageName)) suppressed = key
+            // After 닫기 the "AI 텍스팅 열기" button stays top-right in this app until the user leaves it.
+            if (byUser) closedPackage = key.packageName
             main.post { refresh() }
         }
         nativePanel = panel

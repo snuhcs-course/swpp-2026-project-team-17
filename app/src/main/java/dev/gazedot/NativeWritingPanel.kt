@@ -22,7 +22,8 @@ import android.widget.ScrollView
 internal class NativeWritingPanel(
     private val service: ControlAccessibilityService,
     private val target: WritingTarget,
-    private val onClosed: () -> Unit,
+    /** Called once; true when the user chose 닫기 (not when the screen or keyboard went away). */
+    private val onClosed: (byUser: Boolean) -> Unit,
 ) {
     private val manager = service.getSystemService(WindowManager::class.java)
     private val main = Handler(Looper.getMainLooper())
@@ -51,6 +52,7 @@ internal class NativeWritingPanel(
     private var notice: String? = null
     private var noticeUntil = 0L
     private var closed = false
+    private var closedByUser = false
     private var inFlight = false
     private var windowOffsetY = 0
     private var version = 0L
@@ -96,7 +98,7 @@ internal class NativeWritingPanel(
         button("cursor:right", "▶", header) { moveCaret(1) }.apply { textSize = 22f }
         // Wide gap so a caret move is not mistaken for 닫기.
         header.addView(View(service), LinearLayout.LayoutParams(dp(32), 1))
-        closeButton = button("close", "닫기", header) { close() }
+        closeButton = button("close", "닫기", header) { closedByUser = true; close() }
         closeButton.layoutParams = LinearLayout.LayoutParams(dp(if (service.resources.configuration.fontScale >= 1.3f) 96 else 72), -2)
         panel.addView(header)
         button("tab:candidates", "예측 후보", tabs) { selectTab(false) }
@@ -445,6 +447,6 @@ internal class NativeWritingPanel(
         if (panel.isAttachedToWindow) runCatching { manager.removeView(panel) }
         bigKeys.detach()
         TrackerState.writingOwnsInput = false; TrackerState.localDwellProgress = 0f
-        TrackerState.cancelActions?.invoke(); onClosed()
+        TrackerState.cancelActions?.invoke(); onClosed(closedByUser)
     }
 }

@@ -34,6 +34,33 @@ internal object MessagingEditors {
             !(inputClass == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
     }
 
+    /**
+     * The chat input of the active window even when it is not focused yet: the focused editor if any,
+     * otherwise the first visible, enabled, writable text field. Caller recycles the node.
+     */
+    @Suppress("DEPRECATION")
+    fun findEditor(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { focus ->
+            if (focus.isEditable) return focus
+            focus.recycle()
+        }
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        for (i in 0 until root.childCount) root.getChild(i)?.let(queue::addLast)
+        var found: AccessibilityNodeInfo? = null
+        var visited = 0
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            if (found == null && visited++ < 400) {
+                val pkg = node.packageName?.toString()
+                if (node.isEditable && node.isEnabled && node.isVisibleToUser && pkg != null &&
+                    writable(pkg, node.isPassword, node.inputType)) { found = node; continue }
+                for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
+            }
+            node.recycle()
+        }
+        return found
+    }
+
     fun snapshot(editor: AccessibilityNodeInfo, onFailure: (String) -> Unit = {}): EditorSnapshot? {
         fun reject(message: String): EditorSnapshot? { onFailure(message); return null }
         val pkg = editor.packageName?.toString()
