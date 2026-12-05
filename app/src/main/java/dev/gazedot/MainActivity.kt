@@ -16,6 +16,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
     private lateinit var cameraButton: Button
     private lateinit var calibrationButton: Button
+    private lateinit var restartTutorialButton: Button
     private lateinit var stopButton: Button
     private lateinit var resumeButton: Button
     private var recoveryAction: String? = null
@@ -47,31 +48,32 @@ class MainActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private val homeTargets = mutableListOf<View>()
     private val homeDwell = TutorialDwell()
+    private val homeScrollBar = EdgeScrollBar(verticalOnly = true)
+    private lateinit var homeScrollView: ScrollView
+    private var lastHomeScrollFrame = 0L
     private var homeTarget: View? = null
     private var selectedHomeTarget: View? = null
     private val homeFreshness = object : Runnable {
         override fun run() {
             if (calibration == null && tutorial == null) {
-                homeDwell.expire(SystemClock.uptimeMillis())
+                val now = SystemClock.uptimeMillis()
+                homeDwell.expire(now)
                 TrackerState.localDwellProgress = homeDwell.progress
+                if (lastHomeScrollFrame != 0L && now - lastHomeScrollFrame > 500L) resetHomeScroll()
             }
             handler.postDelayed(this, 50)
         }
     }
-    private fun showCalibrationTutorial() {
+    private fun showCalibrationTutorial(startAtClickPractice: Boolean = false) {
         if(!TrackerState.running) { showHome(); return }
+        resetHomeScroll()
         val bounds=DisplaySpace.bounds(this)
         tutorial=PostCalibrationTutorialView(this,bounds.width(),bounds.height(),
-            onRecalibrate={startCalibration()}, onFinished={ completed ->
+            onRecalibrate={startCalibration()}, onFinished={ _ ->
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 showHome()
-                if (completed) {
-                    startActivity(Intent(Intent.ACTION_MAIN).apply {
-                        addCategory(Intent.CATEGORY_HOME)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    })
-                }
-            })
+            }, startAtClickPractice = startAtClickPractice)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(tutorial)
     }
     private val accessibilitySettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -157,6 +159,7 @@ class MainActivity : ComponentActivity() {
         handler.removeCallbacks(recoveryRequest)
         recoveryAction = null
         homeDwell.reset()
+        resetHomeScroll()
         TrackerState.localDwellProgress = 0f
         TrackerState.listener = null
         super.onPause()
@@ -184,6 +187,7 @@ class MainActivity : ComponentActivity() {
         TrackerState.clearCoordinates()
         homeTargets.clear()
         homeDwell.reset()
+        resetHomeScroll()
         homeTarget = null
         selectedHomeTarget = null
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -207,8 +211,10 @@ class MainActivity : ComponentActivity() {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(24), 0, dp(24), dp(16))
         }
-        val scroll = ScrollView(this).apply { isFillViewport = true; addView(content) }
-        root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        homeScrollView = ScrollView(this).apply { isFillViewport = true; addView(content) }
+        root.addView(homeScrollView, FrameLayout.LayoutParams(-1, -1))
+        homeScrollBar.setBottomBand(BottomScrollBand.forDisplay(
+            DisplaySpace.bounds(this).height(), DisplaySpace.navigationBarBottomInset(this), density))
         root.setOnApplyWindowInsetsListener { _, insets ->
             @Suppress("DEPRECATION")
             root.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
@@ -230,7 +236,7 @@ class MainActivity : ComponentActivity() {
             style(this, 500)
             // Live tracking messages wrap differently on each update. Reserve the
             // same font-scaled height so gaze targets below never move with them.
-            setLines(6)
+            setLines(4)
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         content.addView(status, LinearLayout.LayoutParams(-1, -2))
@@ -251,7 +257,7 @@ class MainActivity : ComponentActivity() {
             homeDwell.reset()
             TrackerState.cancelActions?.invoke()
             startActivity(Intent(this, RecoveryActivity::class.java))
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         fun addStep(
             number: String,
             heading: String,
@@ -323,10 +329,20 @@ class MainActivity : ComponentActivity() {
         addStep("2", "시선 보정", "기기를 움직이지 말고 얼굴을 카메라에서 약\n30~50cm 떨어진 위치에 맞춰 주세요.", 26, "보정 시작") {
             startCalibration()
         }
-        addStep("3", "시선 테스트", "필요할 때만 추가 검사·보정을 진행합니다.", 26, "정밀 보정") {
+        addStep(
+            "3", "시선으로 사용하기",
+            "추적이 켜져 있으면 휴대폰 홈으로 나가 사용하고 싶은 앱을 열어 보세요. " +
+                "버튼을 잠시 바라보면 선택되고, 화면 가장자리를 바라보면 스크롤돼요.",
+            26
+        )
+        restartTutorialButton = pill("튜토리얼 다시 하기") {
+            showCalibrationTutorial(startAtClickPractice = true)
+        }
+        content.addView(restartTutorialButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        content.addView(pill("정밀 보정") {
             if (TrackerState.model == null) status.text = "먼저 9점 보정을 완료해 주세요"
             else startActivity(Intent(this, AccuracyActivity::class.java))
-        }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
 
         stopButton = pill("추적 중지") {
             TrackerState.status = "추적 중지됨"
@@ -352,12 +368,15 @@ class MainActivity : ComponentActivity() {
         cameraButton.isEnabled = !TrackerState.running
         calibrationButton.text = if (TrackerState.model == null) "보정 시작" else "다시 보정하기"
         calibrationButton.isEnabled = TrackerState.running && TrackerState.fault == null && TrackerState.hasFreshFeatures(SystemClock.uptimeMillis())
+        restartTutorialButton.isEnabled = TrackerState.running && TrackerState.controls &&
+            TrackerState.model != null && TrackerState.fault == null
         resumeButton.visibility = if (TrackerState.running && !TrackerState.controls) View.VISIBLE else View.GONE
         stopButton.isEnabled = TrackerState.running
         val disabled = Color.rgb(153, 158, 165)
-        listOf(cameraButton, calibrationButton, stopButton).forEach { button ->
+        listOf(cameraButton, calibrationButton, restartTutorialButton, stopButton).forEach { button ->
             val drawable = button.background.mutate() as android.graphics.drawable.GradientDrawable
-            drawable.setColor(if (button.isEnabled) Color.rgb(6, 108, 236) else disabled)
+            val enabledColor = if (button === stopButton) Color.rgb(188, 54, 33) else Color.rgb(6, 108, 236)
+            drawable.setColor(if (button.isEnabled) enabledColor else disabled)
         }
     }
 
@@ -365,8 +384,9 @@ class MainActivity : ComponentActivity() {
         val now = SystemClock.uptimeMillis()
         val valid = TrackerState.running && TrackerState.controls && TrackerState.fault == null &&
             !TrackerState.helpVisible && !TrackerState.collecting && !TrackerState.speaking && gaze?.fresh(now) == true
+        val scrolling = updateHomeScroll(if (valid) gaze else null, now)
         val bounds = DisplaySpace.bounds(this)
-        val target = if (!valid) null else homeTargets.firstOrNull { view ->
+        val target = if (!valid || scrolling) null else homeTargets.firstOrNull { view ->
             val visible = Rect()
             val location = IntArray(2)
             view.getLocationOnScreen(location)
@@ -389,10 +409,38 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun resetHomeScroll() {
+        lastHomeScrollFrame = 0L
+        homeScrollBar.reset()
+        TrackerState.localScrollMode = false
+        TrackerState.localBarDirection = null
+        TrackerState.localBarProgress = 0f
+    }
+
+    private fun updateHomeScroll(gaze: ScreenGaze?, now: Long): Boolean {
+        if (gaze == null || TrackerState.model == null || TrackerState.eyeState != EyeState.OPEN ||
+            (!homeScrollView.canScrollVertically(-1) && !homeScrollView.canScrollVertically(1))
+        ) {
+            resetHomeScroll()
+            return false
+        }
+        if (gaze.uptimeMillis <= lastHomeScrollFrame) return homeScrollBar.ownsInput
+        lastHomeScrollFrame = gaze.uptimeMillis
+        val direction = homeScrollBar.update(gaze.uptimeMillis, now, TrackerState.eyeState, gaze.x to gaze.y)
+        TrackerState.localScrollMode = homeScrollBar.ownsInput
+        TrackerState.localBarDirection = homeScrollBar.direction
+        TrackerState.localBarProgress = homeScrollBar.progress
+        if (direction != null) {
+            val distance = (homeScrollView.height * ScrollSettings.DISTANCE_FRACTION).toInt().coerceAtLeast(1)
+            homeScrollView.smoothScrollBy(0, direction.dy * distance)
+        }
+        return homeScrollBar.ownsInput
+    }
+
     private fun homeStatus(): String {
         val current = TrackerState.currentStatus(SystemClock.uptimeMillis())
         val calibrationMessage = TrackerState.status.takeIf { it.startsWith("보정 실패") || it.startsWith("보정 취소") || it.startsWith("보정이 중단") || it.startsWith("눈 표본이 부족") }
-        return calibrationMessage ?: listOf(current.message, current.advice, if(TrackerState.running) TrackerState.inferenceStatus else "").filter { it.isNotBlank() }.joinToString("\n")
+        return calibrationMessage ?: listOf(current.message, current.advice).filter { it.isNotBlank() }.joinToString("\n")
     }
 
     private fun reportPermissionFault(message: String, setting: RecoverySetting) {
@@ -449,6 +497,7 @@ class MainActivity : ComponentActivity() {
         tutorial?.close()
         tutorial = null
         homeDwell.reset()
+        resetHomeScroll()
         val session = TrackerState.beginCalibration()
         NoTouchTelemetry.event("calibration_start")
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

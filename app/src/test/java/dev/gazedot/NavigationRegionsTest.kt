@@ -4,8 +4,10 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NavigationRegionsTest {
-    private val regions = NavigationRegions(1080,2400,144,true)
-    @Test fun bottomIncludingLastPixelIsDividedIntoThreeNonOverlappingTargets() {
+    private val bottomScrollBand = BottomScrollBand.forDisplay(2400, 144, 3f)
+    private val regions = NavigationRegions(1080, 2400, 144, true, bottomScrollBand)
+
+    @Test fun navigationButtonsKeepTheirThreeTargetsOutsideTheScrollBand() {
         assertEquals(0, regions.target(0.0,2400.0)!!.column)
         assertEquals(0, regions.target(359.0,2300.0)!!.column)
         assertEquals(1, regions.target(360.0,2300.0)!!.column)
@@ -15,12 +17,13 @@ class NavigationRegionsTest {
         assertEquals(2328f, regions.target(0.0,2400.0)!!.y)
     }
     @Test fun applicationAndScrollBarAndGestureModeAreNotCaptured() {
-        val bar = BottomScrollBand.forDisplay(2400,144,3f)
-        assertNull(regions.target(540.0,bar.centerPx.toDouble()))
+        assertEquals(1, regions.target(540.0, 2375.0)!!.column)
+        assertNull(regions.target(540.0, 2376.0))
+        assertNull(regions.target(540.0, bottomScrollBand.centerPx.toDouble()))
         assertNull(regions.target(540.0,2255.0))
         assertNull(regions.target(Double.NaN,2400.0))
-        assertNull(NavigationRegions(1080,2400,144,false).target(540.0,2390.0))
-        assertNull(NavigationRegions(1080,2400,0,true).target(540.0,2390.0))
+        assertNull(NavigationRegions(1080, 2400, 144, false, bottomScrollBand).target(540.0,2390.0))
+        assertNull(NavigationRegions(1080, 2400, 0, true, bottomScrollBand).target(540.0,2390.0))
     }
     @Test fun movementWithinCellCompletesDwellWithoutRepeatedClicks() {
         val engine=InteractionEngine(useBars=true)
@@ -28,7 +31,7 @@ class NavigationRegionsTest {
         val actions=mutableListOf<EyeAction>()
         for(i in 0..40) {
             val x=if(i%2==0) 25.0 else 330.0
-            val y=if(i%2==0) 2270.0 else 2400.0
+            val y=if(i%2==0) 2270.0 else 2375.0
             val target=regions.target(x,y)!!
             actions+=engine.update(1000L+i*50,EyeState.OPEN,x/1080 to y/2400,targetKey=target.key)
         }
@@ -51,7 +54,7 @@ class NavigationRegionsTest {
         var loads=0
         var threeButtons=true
         fun frame(t:Long,w:Int=1080)=cache.get(t,w,2400) {
-            loads++; NavigationRegions(w,2400,144,threeButtons)
+            loads++; NavigationRegions(w, 2400, 144, threeButtons, bottomScrollBand)
         }
         for(t in 1000L..1999L step 16) assertNotNull(frame(t).target(500.0,2350.0))
         assertEquals(1,loads)

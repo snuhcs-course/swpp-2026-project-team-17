@@ -59,12 +59,14 @@ class ControlAccessibilityService : AccessibilityService() {
         navigationTargetActive = false
         if (!allowed()) return null
         val bounds = DisplaySpace.bounds(this)
-        val x = (point.first * bounds.width()).toInt()
-        val y = (point.second * bounds.height()).toInt()
-        navigationTarget(x.toDouble(), y.toDouble(), bounds)?.let {
+        val screenX = point.first * bounds.width()
+        val screenY = point.second * bounds.height()
+        navigationTarget(screenX, screenY, bounds)?.let {
             navigationTargetActive = true
             return it.key
         }
+        val x = screenX.toInt()
+        val y = screenY.toInt()
         // The keyboard is a separate accessibility window, not a child of the message app.
         val visibleWindows = windows
         val keyboardRoot = try {
@@ -123,8 +125,9 @@ class ControlAccessibilityService : AccessibilityService() {
             // Do not convert a gesture handle or two-button mode into three buttons.
             val threeButtons = (modeId != 0 && runCatching { resources.getInteger(modeId) == 0 }.getOrDefault(false)) ||
                 (y >= bounds.height()*.9 && navigationAction(0) != null)
-            NavigationRegions(bounds.width(), bounds.height(),
-                DisplaySpace.navigationBarBottomInset(this), threeButtons)
+            val inset = DisplaySpace.navigationBarBottomInset(this)
+            val bottomScrollBand = BottomScrollBand.forDisplay(bounds.height(), inset, resources.displayMetrics.density)
+            NavigationRegions(bounds.width(), bounds.height(), inset, threeButtons, bottomScrollBand)
         }
         return regions.target(x,y)
     }
