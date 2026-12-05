@@ -87,6 +87,15 @@ internal class NativeWritingPanel(
         // Online prediction is always on now; drop the old opt-in record.
         prefs.edit().remove("pending").remove("consent").apply()
         val header = row().apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
+        // Large caret buttons in the existing header row, left of 닫기, so the panel does not grow.
+        button("cursor:left", "◀", header) { moveCaret(-1) }.apply { textSize = 22f }
+        // Non-selectable label between the arrows so their purpose is clear at a glance.
+        header.addView(text("커서", 16f).apply {
+            gravity = Gravity.CENTER; setPadding(dp(4), 0, dp(4), 0)
+        }, LinearLayout.LayoutParams(-2, -2))
+        button("cursor:right", "▶", header) { moveCaret(1) }.apply { textSize = 22f }
+        // Wide gap so a caret move is not mistaken for 닫기.
+        header.addView(View(service), LinearLayout.LayoutParams(dp(32), 1))
         closeButton = button("close", "닫기", header) { close() }
         closeButton.layoutParams = LinearLayout.LayoutParams(dp(if (service.resources.configuration.fontScale >= 1.3f) 96 else 72), -2)
         panel.addView(header)
@@ -200,7 +209,8 @@ internal class NativeWritingPanel(
             else -> predictions.message
         }
         status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE
-        buttons.filterKeys(bigKeys::isInputKey).values.forEach { it.isEnabled = !inFlight && !target.invalid }
+        buttons.filterKeys { bigKeys.isInputKey(it) || it.startsWith("cursor:") }.values
+            .forEach { it.isEnabled = !inFlight && !target.invalid }
         if (phrasesSelected) {
             if (candidates.childCount == 0) {
                 buttons.keys.filter { it.startsWith("candidate:") || it.startsWith("phrase:") }.toList().forEach(buttons::remove)
@@ -269,6 +279,26 @@ internal class NativeWritingPanel(
             keyComposing = edit.composing
             finishWrite(result, quiet = true)
             composedAt = if (result == WriteResult.CONFIRMED) last else null
+        }
+    }
+
+    private fun moveCaret(direction: Int) {
+        if (inFlight || target.invalid) return
+        syncEditor()
+        if (closed || target.invalid) return
+        val to = last.caretMoved(direction) ?: return
+        inFlight = true; renderCandidates()
+        target.moveCaret(to) { result -> if (!closed) caretMoved(result) }
+    }
+
+    private fun caretMoved(result: WriteResult) {
+        inFlight = false
+        composedAt = null
+        if (result == WriteResult.CONFIRMED) {
+            last = target.expected; version++; submitInput(); renderCandidates()
+        } else {
+            syncEditor()
+            showNotice("이 입력칸에서는 커서를 옮기지 못했어요. 입력 내용은 그대로예요.")
         }
     }
 

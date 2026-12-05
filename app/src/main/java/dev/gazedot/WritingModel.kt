@@ -31,6 +31,22 @@ internal data class EditorSnapshot(
         return InsertionPlan(this, before + inserted + padding + after, at + inserted.length)
     }
 
+    /**
+     * Caret position after moving one character left (-1) or right (+1). A selection collapses to its
+     * edge first, and surrogate pairs (emoji) are never split. Null when the caret cannot move.
+     */
+    fun caretMoved(direction: Int): Int? {
+        if (!validSelection || direction == 0) return null
+        val low = minOf(start, end)
+        val high = maxOf(start, end)
+        if (low != high) return if (direction < 0) low else high
+        return when {
+            direction < 0 && low > 0 -> low - Character.charCount(Character.codePointBefore(text, low))
+            direction > 0 && low < text.length -> low + Character.charCount(Character.codePointAt(text, low))
+            else -> null
+        }
+    }
+
     fun candidatePlan(candidate: WritingCandidate): InsertionPlan? {
         if (!validSelection || start != text.length || end != text.length ||
             candidate.start !in 0..text.length || candidate.end != text.length ||

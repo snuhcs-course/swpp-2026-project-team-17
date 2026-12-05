@@ -99,6 +99,32 @@ internal class WritingTarget private constructor(
         applyPlan(plan, result)
     }
 
+    /**
+     * Move only the real editor's caret (ACTION_SET_SELECTION); the text itself is never rewritten.
+     * CONFIRMED once the editor reports the same text with the caret at [to]; REJECTED if the app ignores it.
+     */
+    fun moveCaret(to: Int, result: (WriteResult) -> Unit) {
+        if (pending || !unchanged() || to !in 0..expected.text.length) { result(WriteResult.REJECTED); return }
+        pending = true
+        val before = expected
+        setSelection(to)
+        val deadline = SystemClock.uptimeMillis() + 600
+        fun check() {
+            if (closed) return
+            val actual = current()
+            when {
+                actual != null && actual.text == before.text && actual.start == to && actual.end == to -> {
+                    pending = false; expected = actual; result(WriteResult.CONFIRMED)
+                }
+                actual == null || actual.text != before.text || SystemClock.uptimeMillis() >= deadline -> {
+                    pending = false; result(WriteResult.REJECTED)
+                }
+                else -> main.postDelayed({ check() }, 50)
+            }
+        }
+        main.post { check() }
+    }
+
     /** Include the compact composer container, not only the text's inner bounds. */
     fun protectedBounds(keyboardTop: Int): android.graphics.Rect {
         val bounds = android.graphics.Rect().also { editor.getBoundsInScreen(it) }
