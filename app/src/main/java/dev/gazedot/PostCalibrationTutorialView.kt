@@ -14,9 +14,11 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.os.SystemClock
+import android.util.Size
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.animation.LinearInterpolator
 import android.widget.Button
 import android.widget.FrameLayout
@@ -33,6 +35,7 @@ internal class PostCalibrationTutorialView(
     private val displayHeight: Int,
     private val onRecalibrate: () -> Unit,
     private val onFinished: (completed: Boolean) -> Unit,
+    startAtClickPractice: Boolean = false,
 ) : FrameLayout(context) {
     private enum class Step { CALIBRATED, BUTTON, SCROLL, FINISHED }
     private var step = Step.CALIBRATED
@@ -77,6 +80,7 @@ internal class PostCalibrationTutorialView(
     private var scrollStatus: TextView? = null
     private val scrollBadges = mutableMapOf<ScrollDirection, TextView>()
     private var animation: ValueAnimator? = null
+    private var contentLayoutSize: Size? = null
     private val advance = Runnable {
         if (!closed && step == Step.CALIBRATED && TrackerState.running) showStep(Step.BUTTON)
     }
@@ -101,11 +105,9 @@ internal class PostCalibrationTutorialView(
             @Suppress("DEPRECATION")
             setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
                 insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
-            updateLayout()
             insets
         }
-        addView(exitButton, LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
-        showStep(Step.CALIBRATED)
+        showStep(if (startAtClickPractice) Step.BUTTON else Step.CALIBRATED)
     }
 
     override fun onAttachedToWindow() {
@@ -294,6 +296,14 @@ internal class PostCalibrationTutorialView(
         step = next
         lastFrameAt=0L
         exitButton.text=if(next==Step.FINISHED) "메인으로 돌아가기" else "튜토리얼 건너뛰기"
+        val primary = next == Step.FINISHED
+        exitButton.setTextColor(if (primary) Color.WHITE else ink)
+        exitButton.fontVariationSettings = if (primary) "'wght' 600" else "'wght' 500"
+        exitButton.background = GradientDrawable().apply {
+            setColor(if (primary) Color.rgb(6, 108, 236) else Color.rgb(221, 221, 224))
+            cornerRadius = (if (primary) 26 else 18) * resources.displayMetrics.density
+        }
+        (exitButton.parent as? ViewGroup)?.removeView(exitButton)
         removeCallbacks(advance); removeCallbacks(freshnessCheck)
         animation?.cancel(); animation = null
         dwell.reset(); exitDwell.reset(); retryGesture.reset(); scrolling.reset()
@@ -302,7 +312,11 @@ internal class PostCalibrationTutorialView(
         TrackerState.localBarDirection=null;TrackerState.localBarProgress=0f
         target = null; scrollPanel = null; horizontalPanel = null; scrollStatus = null
         scrollBadges.clear()
+        contentLayoutSize = null
         column.removeAllViews()
+        if (next != Step.FINISHED) {
+            addView(exitButton, LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
+        }
         fun text(value: String, size: Int, weight: Int = 700): TextView {
             return label(value, weight).apply {
                 tag = size
@@ -369,10 +383,10 @@ internal class PostCalibrationTutorialView(
                 text("튜토리얼이\n완료되었습니다!", 28)
                 text("NoTouch의 기본 사용법을\n모두 익혔습니다.", 23)
                 text("이제 직접 사용해 봅시다", 23)
+                column.addView(exitButton, LinearLayout.LayoutParams(-2, -2))
             }
         }
         post(freshnessCheck)
-        updateLayout()
         if (isAttachedToWindow) announceForAccessibility(when (next) {
             Step.CALIBRATED -> "시선 보정이 완료되었습니다!"
             Step.BUTTON -> "버튼을 1초 동안 바라보세요. 잘 맞지 않으면 양눈을 두 번 깜빡여 다시 보정합니다."
@@ -383,40 +397,61 @@ internal class PostCalibrationTutorialView(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        updateLayout(); dwell.reset(); exitDwell.reset(); TrackerState.localDwellProgress = 0f
+        dwell.reset(); exitDwell.reset(); TrackerState.localDwellProgress = 0f
         target?.setProgress(0f)
     }
 
-    private fun updateLayout() {
-        if (width == 0 || height == 0) return
-        val availableWidth = width - paddingLeft - paddingRight
-        val availableHeight = height - paddingTop - paddingBottom
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val availableWidth = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+        val availableHeight = MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom
+        val previousSize = contentLayoutSize
+        if (availableWidth > 0 && availableHeight > 0 &&
+            (previousSize == null || previousSize.width != availableWidth || previousSize.height != availableHeight)
+        ) {
+            updateLayout(availableWidth, availableHeight)
+            contentLayoutSize = Size(availableWidth, availableHeight)
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    private fun updateLayout(availableWidth: Int, availableHeight: Int) {
         val scale = minOf(availableWidth / 390f, availableHeight / 870f)
         fun px(value: Int) = (value * scale).toInt()
         logo.setTextSize(TypedValue.COMPLEX_UNIT_PX, 24 * scale)
         (logo.layoutParams as LayoutParams).apply { leftMargin = px(24); topMargin = px(24) }
             .also { logo.layoutParams = it }
-        (exitButton.layoutParams as LayoutParams).apply {
-            topMargin = px(24)
-            marginEnd = px(24)
-        }.also { exitButton.layoutParams = it }
+        if (step == Step.FINISHED) {
+            (exitButton.layoutParams as LinearLayout.LayoutParams).apply {
+                width = px(220)
+                height = px(52)
+                gravity = Gravity.CENTER_HORIZONTAL
+            }.also { exitButton.layoutParams = it }
+        } else {
+            (exitButton.layoutParams as LayoutParams).apply {
+                topMargin = px(24)
+                marginEnd = px(24)
+            }.also { exitButton.layoutParams = it }
+        }
         val sideSpace = if (step == Step.SCROLL) 40 else if (step == Step.CALIBRATED || step == Step.FINISHED) 48 else 80
         column.layoutParams = LayoutParams(availableWidth - px(sideSpace), -2, Gravity.CENTER)
         column.translationY = if (step == Step.CALIBRATED) -availableHeight * .04f else 0f
-        exitButton.setTextSize(TypedValue.COMPLEX_UNIT_PX, 14 * scale)
-        exitButton.setPadding(px(12), px(6), px(12), px(6))
-        (exitButton.background as? GradientDrawable)?.cornerRadius = px(18).toFloat()
+        exitButton.setTextSize(TypedValue.COMPLEX_UNIT_PX, (if (step == Step.FINISHED) 16 else 14) * scale)
+        val horizontalPadding = px(if (step == Step.FINISHED) 16 else 12)
+        val verticalPadding = px(if (step == Step.FINISHED) 8 else 6)
+        exitButton.setPadding(horizontalPadding, verticalPadding, horizontalPadding, verticalPadding)
+        (exitButton.background as? GradientDrawable)?.cornerRadius = px(if (step == Step.FINISHED) 26 else 18).toFloat()
         for (i in 0 until column.childCount) {
             val child = column.getChildAt(i)
             val params = child.layoutParams as LinearLayout.LayoutParams
             params.topMargin = px(when {
                 i == 0 -> 0
+                child === exitButton -> 18
                 step == Step.SCROLL -> 16
                 child is GazeButton -> 36
                 step == Step.FINISHED && i == 1 -> 24
                 else -> 30
             })
-            if (child is TextView) child.setTextSize(TypedValue.COMPLEX_UNIT_PX, (child.tag as Int) * scale)
+            if (child is TextView && child !== exitButton) child.setTextSize(TypedValue.COMPLEX_UNIT_PX, (child.tag as Int) * scale)
             if (child is GazeButton) { params.width = px(BUTTON_WIDTH); params.height = px(BUTTON_HEIGHT) }
             if (child.tag == "scroll-demo") params.height = px(190)
             if (child.tag == "scroll-badges") {
