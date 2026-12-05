@@ -78,7 +78,6 @@ internal class PostCalibrationTutorialView(
     private var target: GazeButton? = null
     private var scrollPanel: ScrollView? = null
     private var horizontalPanel: HorizontalScrollView? = null
-    private var scrollStatus: TextView? = null
     private val scrollBadges = mutableMapOf<ScrollDirection, TextView>()
     private var animation: ValueAnimator? = null
     private var contentLayoutSize: Size? = null
@@ -140,7 +139,6 @@ internal class PostCalibrationTutorialView(
             TrackerState.localScrollMode = false
         TrackerState.localBarDirection=null;TrackerState.localBarProgress=0f
             target?.setProgress(0f)
-            updateScrollStatus()
             return
         }
         if(sample.timestampMs<=lastFrameAt)return
@@ -175,11 +173,8 @@ internal class PostCalibrationTutorialView(
             val result = scrolling.update(sample.timestampMs, now, eye, sample.point)
             TrackerState.localScrollMode = scrolling.enabled
             TrackerState.localBarDirection=scrolling.bars.direction;TrackerState.localBarProgress=scrolling.bars.progress
-            if (result.wink) result.modeChanged?.let(practice::modeChanged)
             if (result.modeChanged == false) { animation?.cancel(); animation = null }
             result.direction?.let(::animateScroll)
-            updateScrollStatus()
-            if ((practice.up && practice.down)) finishTutorial()
             return
         }
         if (retryGesture.update(sample.timestampMs, eye) == EyeGesture.DOUBLE_BLINK) {
@@ -214,7 +209,7 @@ internal class PostCalibrationTutorialView(
             else (panel.getChildAt(0).height - panel.height).coerceAtLeast(0)
         val end = (start + (if (isHorizontal) direction.dx else direction.dy) * distance).coerceIn(0, maximum)
         if (end == start) return
-        animation = ValueAnimator.ofInt(start, end).apply {
+        val animator = ValueAnimator.ofInt(start, end).apply {
             duration = ScrollSettings.DURATION_MS
             interpolator = LinearInterpolator()
             addUpdateListener {
@@ -228,29 +223,37 @@ internal class PostCalibrationTutorialView(
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animator: Animator) {
                     animation = null
-                    if (!closed && step == Step.SCROLL) {
-                        updateScrollStatus()
-                        if ((practice.up && practice.down)) finishTutorial()
+                    if (!closed && step == Step.SCROLL && practice.allDirections) {
+                        showStep(Step.FINISHED)
                     }
                 }
             })
-            start()
+        }
+        animation = animator
+        animator.start()
+    }
+
+    private fun tutorialProgress(scrollingStep: Boolean) = LinearLayout(context).apply {
+        tag = "tutorial-progress"
+        orientation = LinearLayout.HORIZONTAL
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        contentDescription = if (scrollingStep) "튜토리얼 2단계 중 2단계: 스크롤 연습"
+            else "튜토리얼 2단계 중 1단계: 선택 연습"
+        repeat(2) { index ->
+            val color = when {
+                index == (if (scrollingStep) 1 else 0) -> Color.rgb(6, 108, 236)
+                scrollingStep -> Color.rgb(155, 199, 251)
+                else -> Color.rgb(232, 235, 241)
+            }
+            val segment = View(context).apply {
+                background = GradientDrawable().apply { setColor(color) }
+            }
+            addView(segment, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         }
     }
 
-    private fun finishTutorial() {
-        if (closed || step != Step.SCROLL) return
-        showStep(Step.FINISHED)
-    }
-
-    private fun updateScrollStatus() {
-        scrollStatus?.text="위쪽 바 ${if(practice.up) "✓" else "○"} · 아래쪽 바 ${if(practice.down) "✓" else "○"}\n바를 바라보면 이동 · 가운데를 보면 정지"
-        updateScrollBadges()
-    }
-
     private fun scrollBadge(direction: ScrollDirection): TextView = label("", 700).apply {
-        tag = 18
-        textSize = 18f
+        textSize = 15f
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         background = GradientDrawable().apply { cornerRadius = 12 * resources.displayMetrics.density }
         // Display-only: looking at the completion indicator must not trigger an action.
@@ -272,10 +275,10 @@ internal class PostCalibrationTutorialView(
                 ScrollDirection.LEFT -> "←"
                 ScrollDirection.RIGHT -> "→"
             }
-            val separator = if (direction.dx != 0) "\n" else " "
-            val message = "${if (complete) "✓" else arrow} $name${separator}scrolling ${if (complete) "완료!" else "대기"}"
+            val message = "${if (complete) "✓" else arrow} $name"
             if (badge.text.toString() == message) continue
             badge.text = message
+            badge.contentDescription = "$name ${if (complete) "완료" else "대기"}"
             badge.setTextColor(if (complete) Color.WHITE else Color.rgb(98, 107, 128))
             (badge.background as GradientDrawable).setColor(
                 if (complete) Color.rgb(22, 131, 71) else Color.rgb(232, 235, 241)
@@ -311,12 +314,15 @@ internal class PostCalibrationTutorialView(
         TrackerState.localDwellProgress = 0f
         TrackerState.localScrollMode = false
         TrackerState.localBarDirection=null;TrackerState.localBarProgress=0f
-        target = null; scrollPanel = null; horizontalPanel = null; scrollStatus = null
+        target = null; scrollPanel = null; horizontalPanel = null
         scrollBadges.clear()
         contentLayoutSize = null
         column.removeAllViews()
         if (next != Step.FINISHED) {
             addView(exitButton, LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
+        }
+        if (next == Step.BUTTON || next == Step.SCROLL) {
+            column.addView(tutorialProgress(next == Step.SCROLL), LinearLayout.LayoutParams(128, 6))
         }
         fun text(value: String, size: Int, weight: Int = 700): TextView {
             return label(value, weight).apply {
@@ -341,12 +347,8 @@ internal class PostCalibrationTutorialView(
             Step.SCROLL -> {
                 practice = ScrollPractice()
                 text("이제 시선으로 화면을 스크롤해 볼까요?", 23)
-                text("화면 맨 위쪽과 맨 아래쪽 가장자리를 바라보면 얇은 바가 나타납니다. 바에 시선을 유지하면 스크롤됩니다.", 18)
-                text("바의 진행 표시가 차면 스크롤됩니다. 시선을 가운데로 옮기면 추가 스크롤이 멈춥니다.", 16, 500)
-                text("위·아래로 한 번씩 스크롤하면 완료됩니다.", 18)
-                text("위쪽 바: 위로 · 아래쪽 바: 아래로 · 중앙: 정지", 14, 500)
-                scrollStatus = text("", 15, 500)
-                column.addView(scrollBadge(ScrollDirection.UP), LinearLayout.LayoutParams(-1, -2))
+                text("화면의 위·아래·왼쪽·오른쪽 가장자리를 바라보세요. 바의 진행 표시가 차면 스크롤됩니다.", 18)
+                text("네 방향으로 한 번씩 움직이면 완료됩니다. 멈추려면 화면 가운데를 바라보세요.", 16, 500)
                 val frame = FrameLayout(context).apply { tag = "scroll-demo"; setBackgroundColor(Color.rgb(245, 247, 251)) }
                 val practiceWidth = (displayWidth * 1.8).toInt()
                 val practiceHeight = maxOf(practiceWidth, (displayHeight * .6).toInt())
@@ -366,10 +368,17 @@ internal class PostCalibrationTutorialView(
                 horizontal.addView(panel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
                 frame.addView(horizontal, LayoutParams(-1, -1))
                 column.addView(frame, LinearLayout.LayoutParams(-1, 190))
-                column.addView(scrollBadge(ScrollDirection.DOWN), LinearLayout.LayoutParams(-1, -2))
+                val badges = LinearLayout(context).apply {
+                    tag = "scroll-badges"
+                    orientation = LinearLayout.HORIZONTAL
+                    ScrollDirection.entries.forEach { direction ->
+                        addView(scrollBadge(direction), LinearLayout.LayoutParams(0, -2, 1f))
+                    }
+                }
+                column.addView(badges, LinearLayout.LayoutParams(-1, -2))
                 scrollPanel = panel
                 horizontalPanel = horizontal
-                // Start centered so the user can practice both up and down immediately.
+                // Start centered so the user can practice all four directions immediately.
                 horizontal.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
                     override fun onLayoutChange(
                         view: View, left: Int, top: Int, right: Int, bottom: Int,
@@ -383,7 +392,7 @@ internal class PostCalibrationTutorialView(
                         }
                     }
                 })
-                updateScrollStatus()
+                updateScrollBadges()
             }
             Step.FINISHED -> {
                 text("튜토리얼이\n완료되었습니다!", 28)
@@ -396,7 +405,7 @@ internal class PostCalibrationTutorialView(
         if (isAttachedToWindow) announceForAccessibility(when (next) {
             Step.CALIBRATED -> "시선 보정이 완료되었습니다!"
             Step.BUTTON -> "버튼을 1초 동안 바라보세요. 잘 맞지 않으면 양눈을 두 번 깜빡여 다시 보정합니다."
-            Step.SCROLL -> "윙크로 모드를 켜면 커서가 파란색이 됩니다. 위·아래·왼쪽·오른쪽 1/3을 바라보면 스크롤합니다. 네 방향을 모두 연습한 후 윙크로 끄면 완료됩니다."
+            Step.SCROLL -> "화면 가장자리를 바라보면 스크롤됩니다. 위·아래·왼쪽·오른쪽을 한 번씩 연습하면 완료됩니다."
             Step.FINISHED -> "튜토리얼이 완료되었습니다!"
         })
     }
@@ -451,6 +460,7 @@ internal class PostCalibrationTutorialView(
             val params = child.layoutParams as LinearLayout.LayoutParams
             params.topMargin = px(when {
                 i == 0 -> 0
+                column.getChildAt(i - 1).tag == "tutorial-progress" -> 16
                 child === exitButton -> 18
                 step == Step.SCROLL -> 16
                 child is GazeButton -> 36
@@ -460,17 +470,29 @@ internal class PostCalibrationTutorialView(
             if (child is TextView && child !== exitButton) child.setTextSize(TypedValue.COMPLEX_UNIT_PX, (child.tag as Int) * scale)
             if (child is GazeButton) { params.width = px(BUTTON_WIDTH); params.height = px(BUTTON_HEIGHT) }
             if (child.tag == "scroll-demo") params.height = px(190)
-            if (child.tag == "scroll-badges") {
+            if (child.tag == "tutorial-progress" || child.tag == "scroll-badges") {
                 val row = child as LinearLayout
-                (row.getChildAt(0).layoutParams as LinearLayout.LayoutParams).apply {
-                    marginEnd = px(10)
-                }.also { row.getChildAt(0).layoutParams = it }
+                if (child.tag == "tutorial-progress") {
+                    params.width = px(128)
+                    params.height = px(6).coerceAtLeast(1)
+                }
+                for (index in 0 until row.childCount) {
+                    val item = row.getChildAt(index)
+                    if (index < row.childCount - 1) {
+                        val itemParams = item.layoutParams as LinearLayout.LayoutParams
+                        itemParams.marginEnd = px(6)
+                        item.layoutParams = itemParams
+                    }
+                    if (child.tag == "tutorial-progress") {
+                        (item.background as GradientDrawable).cornerRadius = 3 * scale
+                    }
+                }
             }
             child.layoutParams = params
         }
         for (badge in scrollBadges.values) {
-            badge.setTextSize(TypedValue.COMPLEX_UNIT_PX, 18 * scale)
-            badge.setPadding(px(8), px(12), px(8), px(12))
+            badge.setTextSize(TypedValue.COMPLEX_UNIT_PX, 15 * scale)
+            badge.setPadding(px(4), px(10), px(4), px(10))
             (badge.background as GradientDrawable).cornerRadius = 12 * scale
         }
     }
