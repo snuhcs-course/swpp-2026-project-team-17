@@ -72,7 +72,7 @@ class InteractionEngineTest {
         assertTrue(f.actions.isEmpty())
     }
     @Test fun invalidEyesAndFrameGapsRestartPendingDwell() {
-        for (eye in listOf(EyeState.LOST, EyeState.CLOSED, EyeState.UNCERTAIN)) {
+        for (eye in listOf(EyeState.LOST)) {
             val f = Feed(); f.open(15); f.frame(eye, null); f.open(20)
             assertTrue(f.clicks.isEmpty())
             f.open(1)
@@ -83,6 +83,36 @@ class InteractionEngineTest {
         f.open(1)
         assertEquals(1, f.clicks.size)
     }
+    @Test fun shortBlinkPausesButDoesNotEarnDwellTime() {
+        val f = Feed(); f.open(15, key = "a")
+        f.frame(EyeState.CLOSED, null); f.frame(EyeState.CLOSED, null)
+        f.open(1, key = "a")
+        assertEquals(.7f, f.engine.progress, .01f)
+        assertTrue(f.clicks.isEmpty())
+        f.open(6, key = "a")
+        assertEquals(1, f.clicks.size)
+    }
+    @Test fun emptyEdgeExcursionPausesButNeighbourStartsOver() {
+        val f = Feed(); f.open(15, key = "a")
+        f.frame(EyeState.OPEN, .41 to .6)
+        f.open(1, key = "a")
+        assertEquals(.7f, f.engine.progress, .01f)
+        f.open(1, .41 to .6, key = "b")
+        assertEquals(0f, f.engine.progress)
+        f.open(19, .41 to .6, key = "b")
+        assertTrue(f.clicks.isEmpty())
+        f.open(1, .41 to .6, key = "b")
+        assertEquals(1, f.clicks.size)
+    }
+    @Test fun prolongedUncertaintyCannotPreservePendingClick() {
+        val f = Feed(); f.open(15, key = "a")
+        repeat(7) { f.frame(EyeState.UNCERTAIN, null) }
+        f.open(20, key = "a")
+        assertTrue(f.clicks.isEmpty())
+        f.open(1, key = "a")
+        assertEquals(1, f.clicks.size)
+    }
+
     @Test fun delayedResultsUseReceiptTimeAndStillCompleteDwell() {
         val engine = InteractionEngine()
         val actions = (0L..1000L step 200).flatMap {

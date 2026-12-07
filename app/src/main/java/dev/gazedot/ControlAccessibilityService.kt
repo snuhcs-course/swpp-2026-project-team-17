@@ -14,6 +14,8 @@ class ControlAccessibilityService : AccessibilityService() {
     private var writing: WritingController? = null
     private var busy=false
     private var navigationTargetActive = false
+    private var lastDwellPoint: Pair<Double, Double>? = null
+    private var lastDwellKey: String? = null
     private val navigationRegions = NavigationRegionsCache()
     private var systemNavigation = emptyList<Pair<Float, Int>>()
     private var systemNavigationAt = -1000L
@@ -33,11 +35,11 @@ class ControlAccessibilityService : AccessibilityService() {
             // Scrolling can emit WINDOW_STATE_CHANGED without leaving the app/window.
             // Cancel stale clicks in that case, but keep the user's wink-selected mode.
             if (applicationWindow.changed(focusedApplicationWindow())) TrackerState.cancelActions?.invoke()
-            else if (!navigationTargetActive) TrackerState.cancelPendingClick?.invoke()
+            else revalidatePendingTarget()
         } else if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
             event?.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
             // App content updates do not change the system navigation buttons.
-            if (!navigationTargetActive) TrackerState.cancelPendingClick?.invoke()
+            revalidatePendingTarget()
         }
     }
     @Suppress("DEPRECATION")
@@ -53,9 +55,22 @@ class ControlAccessibilityService : AccessibilityService() {
         } finally { visibleWindows.forEach { it.recycle() } }
     }
 
-    /** Local identity only: labels/text are neither read nor sent to the cloud. */
+    private fun revalidatePendingTarget() {
+        if (navigationTargetActive) return
+        val oldKey = lastDwellKey
+        val currentKey = lastDwellPoint?.let { resolveDwellTargetKey(it) }
+        if (oldKey == null || oldKey != currentKey) TrackerState.cancelPendingClick?.invoke()
+    }
+
+    /** Local identity only: label fingerprints stay in memory and are never uploaded. */
     @Suppress("DEPRECATION")
     fun dwellTargetKey(point: Pair<Double, Double>): String? {
+        lastDwellPoint = point
+        return resolveDwellTargetKey(point).also { lastDwellKey = it }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolveDwellTargetKey(point: Pair<Double, Double>): String? {
         navigationTargetActive = false
         if (!allowed()) return null
         val bounds = DisplaySpace.bounds(this)
@@ -88,7 +103,9 @@ class ControlAccessibilityService : AccessibilityService() {
                 val area = rect.width().toLong() * rect.height()
                 if (area < bestArea) {
                     bestArea = area
-                    key = "$screen|${node.viewIdResourceName}|${node.className}|$rect"
+                    // A suggestion can change text without moving. Keep only a local
+                    // fingerprint so it must earn a fresh dwell after replacement.
+                    key = "$screen|${node.viewIdResourceName}|${node.className}|$rect|${node.text?.toString()?.hashCode()}|${node.contentDescription?.toString()?.hashCode()}"
                 }
             }
             for (i in 0 until node.childCount) {

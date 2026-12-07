@@ -486,8 +486,12 @@ class MainActivity : ComponentActivity() {
 
     private fun startCalibration(fromRecovery: Boolean = false) {
         if(!TrackerState.running || TrackerState.fault!=null) { status.text="먼저 카메라를 시작하세요";return }
-        tutorial?.close();tutorial=null
-        startScreenCalibration(fromRecovery)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("보정 준비")
+            .setMessage("폰을 안정적으로 두고 카메라에서 약 30~50cm 떨어져 주세요. 이 거리는 권장 시작 위치이며 고정 조건은 아닙니다.\n\n평소 사용하는 안경을 착용하고 눈이 잘 보이는 조명에서 진행하세요. 역광이나 렌즈 반사를 피하세요.\n\n움직이는 점을 순서대로 바라보세요. 자연스럽게 깜빡여도 괜찮습니다. 진행 중에는 점에 집중하세요.")
+            .setNegativeButton("취소", null)
+            .setPositiveButton("보정 시작") { _, _ -> startScreenCalibration(fromRecovery) }
+            .show()
     }
     private fun startScreenCalibration(fromRecovery: Boolean = false) {
         if (!TrackerState.running || TrackerState.fault != null) {
@@ -605,7 +609,7 @@ class MainActivity : ComponentActivity() {
             val target=acquisition.targets[acquisition.index]
             paint.textSize=15*d;canvas.drawText("화면 맞춤 ${acquisition.completedCount+1}/9",width/2f,25*d,paint)
             paint.textSize=13*d;canvas.drawText(acquisition.hint,width/2f,height/2f+65*d,paint)
-            paint.textSize=12*d;canvas.drawText("깜빡여도 괜찮아요 · 중단은 뒤로 가기",width/2f,height/2f+88*d,paint)
+            paint.textSize=12*d;canvas.drawText("점을 바라보세요 · 중단은 뒤로 가기",width/2f,height/2f+88*d,paint)
             val x=(target.first*width).toFloat();val y=(target.second*height).toFloat()
             paint.color=Color.rgb(96,165,250);canvas.drawCircle(x,y,13*d,paint)
             paint.color=Color.WHITE;canvas.drawCircle(x,y,3*d,paint)
