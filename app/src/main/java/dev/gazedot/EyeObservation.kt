@@ -31,12 +31,13 @@ object EyeObservations {
     fun personalizedState(left:Double,right:Double,leftBlink:Double,rightBlink:Double,profile:EyeProfile?,hasBlinkEvidence:Boolean=true):EyeState {
         val l=if(profile!=null && profile.leftOpen>0) left/profile.leftOpen*.22 else left
         val r=if(profile!=null && profile.rightOpen>0) right/profile.rightOpen*.22 else right
-        // Looking down/sideways narrows the lids without being a blink. With a personal
-        // baseline AND low independent blink scores, accept half-open visible eyes.
-        // Real closure/winks and ambiguous blink evidence keep the conservative classifier.
+        // Looking down narrows the lids without being a blink. Low independent blink
+        // scores use the same geometric visibility floor before and after baseline learning.
+        // A wide-open baseline must not turn an already-visible downward gaze into CLOSED.
+        // Real closure/winks and ambiguous scores still use the personal classifier below.
         if (hasBlinkEvidence && l.isFinite() && r.isFinite() &&
             leftBlink in 0.0..0.20 && rightBlink in 0.0..0.20 &&
-            (if(profile==null) left>=.04 && right>=.04 else l>=.11 && r>=.11)) {
+            left>=.04 && right>=.04) {
             return EyeState.OPEN
         }
         return eyeState(if(hasBlinkEvidence && leftBlink>.65) .05 else l,if(hasBlinkEvidence && rightBlink>.65) .05 else r)
