@@ -44,7 +44,9 @@ class GazeStabilizerTest {
     @Test fun missingPointerAlwaysHasAnExplanationOutsideDedicatedScreens() {
         for(phase in TrackingPhase.values()) {
             val state=TrackingStatus(phase,"reason")
-            assertEquals("reason",trackingOverlayLabel(state,false,false,false,""))
+            // A pause additionally names its touch-only resume action; every other phase is unchanged.
+            if(phase==TrackingPhase.PAUSED) assertEquals("reason\n${RecoveryGuidance.PAUSED_BANNER}",trackingOverlayLabel(state,false,false,false,""))
+            else assertEquals("reason",trackingOverlayLabel(state,false,false,false,""))
             assertEquals("",trackingOverlayLabel(state,false,true,false,""))
         }
     }

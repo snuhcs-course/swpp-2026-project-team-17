@@ -18,24 +18,43 @@ data class TrackingStatus(val phase: TrackingPhase, val message: String, val adv
         TrackingPhase.ERROR -> message
         else -> ""
     }
+    /** Banner shown in other apps when the pointer is hidden. A pause must name its touch-only exit. */
+    val bannerMessage get() = if (phase == TrackingPhase.PAUSED) "$message\n${RecoveryGuidance.PAUSED_BANNER}" else message
+}
+
+/**
+ * Recovery wording that must match the real state machine. Shared by status, service and screens.
+ * The home status shows message + advice in at most four lines, so advice stays short.
+ */
+object RecoveryGuidance {
+    const val PAUSED_MESSAGE = "눈 조작을 일시정지했어요"
+    const val PAUSED_BANNER = "알림이나 NoTouch 홈에서 ‘조작 재개’를 터치해 주세요"
+    // Pause keeps the camera and calibration; only an explicit touch resumes (TrackingService.ACTION_RESUME).
+    const val PAUSED_ADVICE = "시선으로는 재개되지 않아요. 알림이나 NoTouch 홈의 ‘조작 재개’를 터치해 주세요."
+    /** fail() and explicit stop both end the service; onDestroy() clears the session calibration. */
+    const val STOPPED_RECALIBRATION = "추적이 종료되어 보정이 초기화됐어요. 카메라를 다시 시작하고 9점 보정을 해 주세요."
+    /** For faults that keep the service (and calibration) alive: restarting is the costly last resort. */
+    const val RESTART_IF_PERSISTENT = "계속되면 카메라를 다시 시작해 주세요(9점 보정 다시 필요)."
+    const val CAMERA_RESTART_WARNING = "카메라를 다시 시작하면 지금 보정이 초기화되어 9점 보정을 다시 해야 해요."
 }
 
 fun trackingStatus(running: Boolean, controls: Boolean, collecting: Boolean,
     calibrated: Boolean, sample: GazeSample?, eye: EyeState, now: Long,
     fault: TrackingFault?, signalPending: Boolean): TrackingStatus {
     if (fault != null) return TrackingStatus(TrackingPhase.ERROR, fault.message, fault.advice)
-    if (!running) return TrackingStatus(TrackingPhase.STOPPED, "추적이 중지되어 있어요", "카메라를 시작해 주세요.")
+    if (!running) return TrackingStatus(TrackingPhase.STOPPED, "추적이 중지되어 있어요",
+        "카메라를 시작한 뒤 9점 보정을 해 주세요.")
     if (collecting) return TrackingStatus(TrackingPhase.CALIBRATING, "시선 보정 중이에요")
-    if (!controls) return TrackingStatus(TrackingPhase.PAUSED, "조작을 잠시 멈췄어요",
-        "홈이나 추적 알림에서 ‘조작 재개’를 눌러 주세요. 자동으로 재개하지 않아요.")
+    if (!controls) return TrackingStatus(TrackingPhase.PAUSED, RecoveryGuidance.PAUSED_MESSAGE, RecoveryGuidance.PAUSED_ADVICE)
     if (signalPending || (sample != null && now - sample.timestampMs !in 0..500))
         return TrackingStatus(TrackingPhase.SIGNAL_PENDING, "영상 입력을 기다리고 있어요",
-            "새 영상 결과가 도착하지 않았어요. 계속되면 카메라를 다시 시작해 주세요.")
+            "자동으로 이어질 수 있어요. ${RecoveryGuidance.RESTART_IF_PERSISTENT}")
     if (sample == null) return TrackingStatus(TrackingPhase.STARTING, "카메라·눈 검출 준비 중이에요")
     if (sample.quality == TrackingQuality.STALE) return TrackingStatus(TrackingPhase.SIGNAL_PENDING,
-        "영상 처리가 지연되고 있어요", "계속되면 카메라를 다시 시작해 주세요.")
+        "영상 처리가 지연되고 있어요", RecoveryGuidance.RESTART_IF_PERSISTENT)
     if (eye == EyeState.LOST) return TrackingStatus(TrackingPhase.MISSING,
-        "얼굴·눈을 인식하지 못하고 있어요", "조명, 카메라 가림과 얼굴 위치를 확인해 주세요.")
+        "얼굴·눈을 인식하지 못하고 있어요",
+        "다시 보이면 자동으로 이어져요. 조명·카메라 가림·얼굴 위치를 확인해 주세요.")
     if (eye != EyeState.OPEN) return TrackingStatus(TrackingPhase.EYES_PENDING,
         if (eye == EyeState.CLOSED) "눈 감김 감지 · 시선 입력 대기" else "눈 상태를 확인하고 있어요")
     if (!calibrated) return TrackingStatus(TrackingPhase.NEEDS_CALIBRATION,
@@ -95,6 +114,6 @@ fun trackingOverlayLabel(state: TrackingStatus, pointVisible: Boolean, dedicated
     speaking: Boolean, actionStatus: String): String {
     if (dedicatedScreen) return ""
     if (speaking) return actionStatus
-    if (!pointVisible) return state.message
+    if (!pointVisible) return state.bannerMessage
     return state.overlayMessage
 }

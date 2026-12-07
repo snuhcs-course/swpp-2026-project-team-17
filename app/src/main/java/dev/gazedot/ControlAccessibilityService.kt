@@ -20,13 +20,26 @@ class ControlAccessibilityService : AccessibilityService() {
     private var systemNavigation = emptyList<Pair<Float, Int>>()
     private var systemNavigationAt = -1000L
     private val handler=Handler(Looper.getMainLooper())
+    // Window context for the launcher-only app-drawer target. Refreshed from window events,
+    // never per gaze frame.
+    private var focusedApplication: ApplicationWindowKey? = null
+    private var inputMethodVisible = false
+    private var launcherPackage: String? = null
+    private var launcherCheckedAt: Long? = null
+    // Package where NoTouch last requested the app drawer. Its target stays hidden until an
+    // explicit Back/Home/Recents request or until the user leaves that package, because the
+    // drawer may now be open and the launcher state is no longer known.
+    private var drawerRequestedIn: String? = null
+    private var drawerGeneration = 0L
     override fun onServiceConnected() {
         instance=this
         navigationRegions.clear()
         writing?.close()
         writing = WritingController(this)
         busy = false
-        applicationWindow.changed(focusedApplicationWindow())
+        drawerRequestedIn = null
+        refreshWindowContext()
+        applicationWindow.changed(focusedApplication)
         TrackerState.accessibilityConnected()
     }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -34,8 +47,12 @@ class ControlAccessibilityService : AccessibilityService() {
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             // Scrolling can emit WINDOW_STATE_CHANGED without leaving the app/window.
             // Cancel stale clicks in that case, but keep the user's wink-selected mode.
-            if (applicationWindow.changed(focusedApplicationWindow())) TrackerState.cancelActions?.invoke()
+            refreshWindowContext()
+            if (applicationWindow.changed(focusedApplication)) TrackerState.cancelActions?.invoke()
             else revalidatePendingTarget()
+        } else if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            // Keyboard/shade visibility only refreshes launcher context; it never cancels here.
+            refreshWindowContext()
         } else if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
             event?.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
             // App content updates do not change the system navigation buttons.
@@ -43,16 +60,54 @@ class ControlAccessibilityService : AccessibilityService() {
         }
     }
     @Suppress("DEPRECATION")
-    private fun focusedApplicationWindow(): ApplicationWindowKey? {
+    private fun refreshWindowContext() {
         val visibleWindows = windows
-        return try {
-            val window = visibleWindows.firstOrNull {
-                it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
-            } ?: return null
-            val root = window.root ?: return null
-            try { root.packageName?.toString()?.let { ApplicationWindowKey(it, window.id) } }
-            finally { root.recycle() }
+        var focused: ApplicationWindowKey? = null
+        var keyboard = false
+        try {
+            for (window in visibleWindows) {
+                if (window.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD) keyboard = true
+                if (focused != null || window.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION ||
+                    !window.isFocused) continue
+                val root = window.root ?: continue
+                try { focused = root.packageName?.toString()?.let { ApplicationWindowKey(it, window.id) } }
+                finally { root.recycle() }
+            }
         } finally { visibleWindows.forEach { it.recycle() } }
+        val current = focused
+        focusedApplication = current
+        inputMethodVisible = keyboard
+        // A transient null focus during the Home animation is not "leaving the launcher".
+        if (drawerRequestedIn != null && current != null && current.packageName != drawerRequestedIn) drawerRequestedIn = null
+    }
+
+    /** The user's default HOME app, resolved by Android. A chooser/unset default is unsupported. */
+    @Suppress("DEPRECATION")
+    private fun defaultLauncher(): String? {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (refreshDue(now, launcherCheckedAt, 5_000)) {
+            launcherCheckedAt = now
+            launcherPackage = AppDrawerSettings.launcherOrNull(runCatching {
+                packageManager.resolveActivity(android.content.Intent(android.content.Intent.ACTION_MAIN)
+                    .addCategory(android.content.Intent.CATEGORY_HOME),
+                    android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+            }.getOrNull())
+        }
+        return launcherPackage
+    }
+
+    private fun appDrawerTargetAvailable() = AppDrawerSettings.targetAvailable(defaultLauncher(),
+        focusedApplication?.packageName, inputMethodVisible, allowed(), drawerRequestedIn != null)
+
+    /** Screen-pixel bounds of the visible 앱 목록 target, or null when it is not offered. */
+    fun appDrawerTarget(): AppsRegion? {
+        if (!appDrawerTargetAvailable()) return null
+        // Same formula as the hit region; computed directly so drawing never refreshes the
+        // navigation cache (whose three-button fallback depends on the current gaze row).
+        val bounds = DisplaySpace.bounds(this)
+        val density = resources.displayMetrics.density
+        return AppsRegion.forDisplay(bounds.width(), bounds.height(), BottomScrollBand.forDisplay(
+            bounds.height(), DisplaySpace.navigationBarBottomInset(this), density), density)
     }
 
     private fun revalidatePendingTarget() {
@@ -118,8 +173,9 @@ class ControlAccessibilityService : AccessibilityService() {
     private fun reportInterrupted() {
         TrackerState.accessibilityDisconnected()
     }
-    override fun onInterrupt() { writing?.hide(); reportInterrupted() }
+    override fun onInterrupt() { drawerGeneration++; writing?.hide(); reportInterrupted() }
     override fun onDestroy() {
+        drawerGeneration++
         writing?.close(); writing = null
         if (instance === this) {
             instance = null
@@ -135,19 +191,23 @@ class ControlAccessibilityService : AccessibilityService() {
         systemNavigation = emptyList()
         navigationTargetActive = false
     }
-    private fun navigationTarget(x: Double, y: Double,
-        bounds: android.graphics.Rect = DisplaySpace.bounds(this)): NavigationRegions.Target? {
-        val regions = navigationRegions.get(android.os.SystemClock.uptimeMillis(), bounds.width(), bounds.height()) {
+    private fun regions(bounds: android.graphics.Rect, y: Double): NavigationRegions =
+        navigationRegions.get(android.os.SystemClock.uptimeMillis(), bounds.width(), bounds.height()) {
             val modeId = resources.getIdentifier("config_navBarInteractionMode", "integer", "android")
             // Do not convert a gesture handle or two-button mode into three buttons.
             val threeButtons = (modeId != 0 && runCatching { resources.getInteger(modeId) == 0 }.getOrDefault(false)) ||
                 (y >= bounds.height()*.9 && navigationAction(0) != null)
             val inset = DisplaySpace.navigationBarBottomInset(this)
-            val bottomScrollBand = BottomScrollBand.forDisplay(bounds.height(), inset, resources.displayMetrics.density)
-            NavigationRegions(bounds.width(), bounds.height(), inset, threeButtons, bottomScrollBand)
+            val density = resources.displayMetrics.density
+            val bottomScrollBand = BottomScrollBand.forDisplay(bounds.height(), inset, density)
+            val statusInset = DisplaySpace.statusBarTopInset(this)
+            NavigationRegions(bounds.width(), bounds.height(), inset, threeButtons, bottomScrollBand,
+                statusInset, TopScrollBand.forDisplay(bounds.height(), statusInset, density),
+                AppsRegion.forDisplay(bounds.width(), bounds.height(), bottomScrollBand, density))
         }
-        return regions.target(x,y)
-    }
+    private fun navigationTarget(x: Double, y: Double,
+        bounds: android.graphics.Rect = DisplaySpace.bounds(this)): NavigationRegions.Target? =
+        regions(bounds, y).target(x, y, appDrawerTargetAvailable())
     /** Resolve actual System UI order; Samsung can swap back and recents. */
     @Suppress("DEPRECATION")
     private fun navigationAction(column: Int): Int? {
@@ -188,17 +248,77 @@ class ControlAccessibilityService : AccessibilityService() {
         }
         return systemNavigation.getOrNull(column)?.second
     }
-    fun tap(x: Float, y: Float): Boolean {
-        if(!allowed() || busy) { NoTouchTelemetry.event("control_result",mapOf("action" to "click","result" to "blocked")); return false }
+    /**
+     * Dispatch one dwell selection. Returns what was requested, or null if blocked/rejected.
+     * A non-null result means Android accepted the request; it does not prove the outcome.
+     */
+    fun request(x: Float, y: Float): ControlRequest? {
+        if(!allowed() || busy) { NoTouchTelemetry.event("control_result",mapOf("action" to "click","result" to "blocked")); return null }
         val navigation = navigationTarget(x.toDouble(),y.toDouble())
-        val action = navigation?.let { navigationAction(it.column) }
-        if (action != null) {
-            val ok = performGlobalAction(action)
-            NoTouchTelemetry.event("control_result",mapOf("action" to "navigation", "direction" to action.toString(),
-                "result" to if(ok) "accepted" else "rejected"))
-            return ok
+        val action = navigation?.takeIf { it.kind == NavigationRegions.Kind.BUTTON }?.let { navigationAction(it.column) }
+        val request = routeSelection(navigation, when (action) {
+            GLOBAL_ACTION_BACK -> ControlRequest.BACK
+            GLOBAL_ACTION_HOME -> ControlRequest.HOME
+            GLOBAL_ACTION_RECENTS -> ControlRequest.RECENTS
+            else -> null
+        })
+        return when (request) {
+            ControlRequest.BACK, ControlRequest.HOME, ControlRequest.RECENTS -> {
+                val ok = performGlobalAction(action!!)
+                NoTouchTelemetry.event("control_result",mapOf("action" to "navigation", "direction" to action.toString(),
+                    "result" to if(ok) "accepted" else "rejected"))
+                // An explicit system navigation re-establishes a known launcher state.
+                if (ok) drawerRequestedIn = null
+                request.takeIf { ok }
+            }
+            ControlRequest.NOTIFICATIONS -> {
+                // A system panel request, never a swipe: nothing can land on the opened shade.
+                NoTouchTelemetry.event("control_result",mapOf("action" to "notifications","result" to "requested"))
+                val ok = performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+                NoTouchTelemetry.event("control_result",mapOf("action" to "notifications","result" to if(ok) "accepted" else "rejected"))
+                request.takeIf { ok }
+            }
+            ControlRequest.APP_DRAWER -> request.takeIf { requestAppDrawer() }
+            ControlRequest.CLICK -> {
+                val ok = gesture(Path().apply { moveTo(navigation?.x ?: x,navigation?.y ?: y) },80,"click")
+                // A navigation-button cell tap (no observed System UI row) is still explicit navigation.
+                if (ok && navigation?.kind == NavigationRegions.Kind.BUTTON) drawerRequestedIn = null
+                request.takeIf { ok }
+            }
         }
-        return gesture(Path().apply { moveTo(navigation?.x ?: x,navigation?.y ?: y) },80,"click")
+    }
+
+    /** Stage 1: Home returns the verified launcher to its workspace. Stage 2 re-verifies first. */
+    private fun requestAppDrawer(): Boolean {
+        val launcher = focusedApplication?.packageName
+        if (!appDrawerTargetAvailable() || launcher == null) {
+            NoTouchTelemetry.event("control_result",mapOf("action" to "app_drawer_home","result" to "blocked")); return false
+        }
+        val ok = performGlobalAction(GLOBAL_ACTION_HOME)
+        NoTouchTelemetry.event("control_result",mapOf("action" to "app_drawer_home","result" to if(ok) "accepted" else "rejected"))
+        if (!ok) return false
+        drawerRequestedIn = launcher
+        val generation = ++drawerGeneration
+        handler.postDelayed({ continueAppDrawer(generation) }, AppDrawerSettings.HOME_SETTLE_MS)
+        return true
+    }
+
+    private fun continueAppDrawer(generation: Long) {
+        if (generation != drawerGeneration || instance !== this) return
+        refreshWindowContext()
+        if (!AppDrawerSettings.swipeAllowed(defaultLauncher(), focusedApplication?.packageName,
+                inputMethodVisible, allowed(), busy)) {
+            // Pause, help, recovery, a keyboard or another app makes the context ambiguous.
+            NoTouchTelemetry.event("control_result",mapOf("action" to "app_drawer","result" to "cancelled_context"))
+            TrackerState.actionStatus = "앱 목록 요청을 취소했어요"
+            return
+        }
+        val bounds = DisplaySpace.bounds(this)
+        val swipe = AppDrawerSettings.swipe(bounds.width(), bounds.height())
+        gesture(Path().apply {
+            moveTo(swipe.from.first.toFloat(), swipe.from.second.toFloat())
+            lineTo(swipe.to.first.toFloat(), swipe.to.second.toFloat())
+        }, swipe.durationMs, "app_drawer", "UP")
     }
     fun scroll(direction: ScrollDirection, width: Int, height: Int): Boolean {
         if(!allowed() || busy) { NoTouchTelemetry.event("control_result",mapOf("action" to "scroll","result" to "blocked","direction" to direction.name)); return false }

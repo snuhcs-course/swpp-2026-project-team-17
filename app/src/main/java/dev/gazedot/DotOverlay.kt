@@ -35,9 +35,25 @@ class DotOverlay(context: Context) {
         var scrollMode = false
         var barDirection:ScrollDirection?=null
         var barProgress=0f
+        var topBandCenterPx:Int?=null
+        var appsTarget:AppsRegion?=null
+        private val appsBox=RectF()
         override fun onDraw(canvas: Canvas) {
             val d=resources.displayMetrics.density
             getLocationOnScreen(viewOrigin)
+            // Launcher-only system target; drawn exactly where ControlAccessibilityService hit-tests it.
+            appsTarget?.let { region ->
+                val box=appsBox.apply { set((region.left-viewOrigin[0]).toFloat(),(region.top-viewOrigin[1]).toFloat(),
+                    (region.right-viewOrigin[0]).toFloat(),(region.bottom-viewOrigin[1]).toFloat()) }
+                paint.style=Paint.Style.FILL;paint.color=Color.WHITE
+                canvas.drawRoundRect(box,box.height()/2,box.height()/2,paint)
+                paint.style=Paint.Style.STROKE;paint.strokeWidth=2*d;paint.color=Color.rgb(6,108,236)
+                canvas.drawRoundRect(box,box.height()/2,box.height()/2,paint)
+                paint.style=Paint.Style.FILL;paint.color=Color.rgb(17,18,70)
+                paint.textAlign=Paint.Align.CENTER;paint.textSize=16*d
+                canvas.drawText(AppDrawerSettings.LABEL,box.centerX(),box.centerY()-(paint.ascent()+paint.descent())/2,paint)
+                paint.textAlign=Paint.Align.LEFT
+            }
             barDirection?.let {
                 val vertical=it==ScrollDirection.LEFT || it==ScrollDirection.RIGHT
                 val thickness=3*d
@@ -47,7 +63,7 @@ class DotOverlay(context: Context) {
                     RectF(x-thickness,(displayBounds.height()*.1-viewOrigin[1]).toFloat(),
                         x+thickness,(displayBounds.height()*.9-viewOrigin[1]).toFloat())
                 } else {
-                    val screenY=if(it==ScrollDirection.UP) 4*d else BottomScrollBand.forDisplay(
+                    val screenY=if(it==ScrollDirection.UP) (topBandCenterPx?.toFloat() ?: 4*d) else BottomScrollBand.forDisplay(
                         displayBounds.height(), DisplaySpace.navigationBarBottomInset(context), d).centerPx.toFloat()
                     val y=(screenY-viewOrigin[1]).coerceIn(thickness,(height-thickness).coerceAtLeast(thickness))
                     RectF((displayBounds.width()*.1-viewOrigin[0]).toFloat(),y-thickness,
@@ -130,9 +146,11 @@ class DotOverlay(context: Context) {
         }
     }
     fun show(position: Pair<Double, Double>?, progress: Float=0f, label: String="",
-        scrollMode: Boolean = false, barDirection:ScrollDirection?=null, barProgress:Float=0f) {
+        scrollMode: Boolean = false, barDirection:ScrollDirection?=null, barProgress:Float=0f,
+        topBandCenterPx: Int? = null, appsTarget: AppsRegion? = null) {
         dot.position = position; dot.progress=progress.coerceIn(0f,1f)
         dot.barDirection=barDirection;dot.barProgress=barProgress
+        dot.topBandCenterPx=topBandCenterPx;dot.appsTarget=appsTarget
         dot.scrollMode=scrollMode; dot.invalidate()
         if (label.isBlank() || card != null) {
             statusBanner.clear()
@@ -186,11 +204,15 @@ class DotOverlay(context: Context) {
             }
         }
         column.addView(RecoveryUi.text(overlayContext, overlayContext.getString(R.string.recognition_help_title), 22f))
+        // Waiting needs no action; pausing does need a touch to undo. Say both before the choice.
+        column.addView(RecoveryUi.text(overlayContext, overlayContext.getString(R.string.recognition_help_body), 16f))
         fun button(label: String, action: () -> Unit) {
             column.addView(RecoveryUi.button(overlayContext, label, action),
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = RecoveryUi.dp(overlayContext, 12) })
         }
         button(overlayContext.getString(R.string.recognition_help_solve), onTroubleshoot)
+        column.addView(RecoveryUi.text(overlayContext, overlayContext.getString(R.string.recognition_help_pause_note), 16f),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = RecoveryUi.dp(overlayContext, 8) })
         button(overlayContext.getString(R.string.recognition_help_pause), onPause)
         val panel = object : ScrollView(overlayContext) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

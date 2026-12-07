@@ -19,6 +19,25 @@ internal data class BottomScrollBand(val startFraction: Double, val endFraction:
     }
 }
 
+/**
+ * Content scroll-up band placed below the status bar, mirroring [BottomScrollBand] above the
+ * navigation buttons. The status-bar strip itself is reserved for the notification target
+ * (see [NavigationRegions]), so content scrolling and system navigation never share pixels.
+ */
+internal data class TopScrollBand(val startFraction: Double, val endFraction: Double, val centerPx: Int) {
+    fun contains(x: Double, y: Double): Boolean = BottomScrollBand.coversX(x) && y in startFraction..endFraction
+
+    companion object {
+        fun forDisplay(heightPx: Int, statusInsetPx: Int, density: Float): TopScrollBand {
+            val height = heightPx.coerceAtLeast(2)
+            val gap = (8 * density).roundToInt().coerceAtLeast(1)
+            val top = (statusInsetPx.coerceAtLeast(0) + gap).coerceIn(1, height - 1)
+            val bandHeight = (48 * density).roundToInt().coerceAtLeast(1).coerceAtMost(height - top)
+            return TopScrollBand(top.toDouble() / height, (top + bandHeight).toDouble() / height, top + bandHeight / 2)
+        }
+    }
+}
+
 /** Thin visible strip with a wider gaze hit region. No motion survives invalid input. */
 class EdgeScrollBar(private val verticalOnly: Boolean = false) {
     var direction:ScrollDirection?=null; private set
@@ -29,11 +48,19 @@ class EdgeScrollBar(private val verticalOnly: Boolean = false) {
     private var lastAt=0L
     private var lastInside=0L
     private var lastScroll=0L
+    // Defaults keep the NoTouch home/tutorial screens unchanged; the external-app pipeline
+    // sets display-derived bands so the status bar stays free for the notification target.
+    private var upStart=0.0
+    private var upEnd=.06
     private var downStart=.94
     private var downEnd=1.0
     internal fun setBottomBand(band: BottomScrollBand) {
         downStart = band.startFraction
         downEnd = band.endFraction
+    }
+    internal fun setTopBand(band: TopScrollBand) {
+        upStart = band.startFraction
+        upEnd = band.endFraction
     }
     fun reset(){direction=null;candidate=null;ownsInput=false;progress=0f;lastAt=0;lastScroll=0}
     fun update(at:Long,now:Long,eye:EyeState,p:Pair<Double,Double>?):ScrollDirection? {
@@ -41,7 +68,7 @@ class EdgeScrollBar(private val verticalOnly: Boolean = false) {
         if(lastAt>0 && at-lastAt>500)reset()
         lastAt=at
         val next=when {
-            p.first in .1.. .9 && p.second in 0.0.. .06 -> ScrollDirection.UP
+            p.first in .1.. .9 && p.second >= upStart && p.second <= upEnd -> ScrollDirection.UP
             BottomScrollBand.coversX(p.first) && p.second >= downStart && p.second <= downEnd -> ScrollDirection.DOWN
             !verticalOnly && p.second in .1.. .9 && p.first in 0.0.. .06 -> ScrollDirection.LEFT
             !verticalOnly && p.second in .1.. .9 && p.first in .94.. 1.0 -> ScrollDirection.RIGHT

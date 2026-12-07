@@ -48,6 +48,8 @@ class TrackingService : LifecycleService() {
     private var startedAt = 0L
     private var recoveryOpenedAt = 0L
     private var cameraFault: TrackingFault? = null
+    private var topScrollBand: TopScrollBand? = null
+    private var scrollBandsAt: Long? = null
     private var helpGeneration = 0L
     private val displayManager by lazy { getSystemService(DisplayManager::class.java) }
     private fun rotation() = displayManager.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.rotation ?: 0
@@ -62,7 +64,7 @@ class TrackingService : LifecycleService() {
         }
     }
     private val screenReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) { fail("화면 꺼짐 · 앱에서 다시 시작해 주세요") }
+        override fun onReceive(context: Context?, intent: Intent?) { fail("화면이 꺼져 추적이 종료됐어요 · 다시 시작하고 보정해 주세요") }
     }
     private val watchdog = object : Runnable {
         override fun run() {
@@ -75,6 +77,7 @@ class TrackingService : LifecycleService() {
             }
             val now = SystemClock.uptimeMillis()
             refreshOverlayOwner()
+            refreshScrollBands(now)
             if (TrackerState.recoveryOpening && now - recoveryOpenedAt > 5_000) {
                 TrackerState.recoveryOpening = false
                 TrackerState.cancelActions?.invoke()
@@ -146,9 +149,7 @@ class TrackingService : LifecycleService() {
                     updateNotification()
                 }
             }
-            val display = DisplaySpace.bounds(this)
-            pipeline.setBottomScrollBand(BottomScrollBand.forDisplay(
-                display.height(), DisplaySpace.navigationBarBottomInset(this), resources.displayMetrics.density))
+            refreshScrollBands(SystemClock.uptimeMillis())
             overlay = DotOverlay(this)
             TrackerState.raiseGazeOverlay = { if (!closing) runCatching { overlay?.raiseDot() }; Unit }
             overlayOwner = ControlAccessibilityService.instance
@@ -201,14 +202,16 @@ class TrackingService : LifecycleService() {
                     if (state.error != null && !closing) {
                         val code = state.error!!.code
                         cameraFault = when (code) {
+                            // The service keeps running and the calibration is kept; the fault
+                            // clears if the camera reopens. Only an explicit restart discards it.
                             CameraState.ERROR_CAMERA_IN_USE, CameraState.ERROR_MAX_CAMERAS_IN_USE -> TrackingFault(
-                                "카메라가 다른 곳에서 사용 중이에요", "카메라를 사용하는 다른 앱을 닫은 뒤 다시 시작해 주세요.")
+                                "카메라가 다른 곳에서 사용 중이에요", "다른 카메라 앱을 닫으면 다시 연결될 수 있어요. $CAMERA_RESTART_NOTE")
                             CameraState.ERROR_CAMERA_DISABLED -> TrackingFault(
-                                "시스템에서 카메라 사용을 막고 있어요", "기기의 카메라 사용 제한을 확인한 뒤 다시 시작해 주세요.", RecoverySetting.CAMERA)
+                                "시스템에서 카메라 사용을 막고 있어요", "기기의 카메라 사용 제한을 확인해 주세요. $CAMERA_RESTART_NOTE", RecoverySetting.CAMERA)
                             CameraState.ERROR_DO_NOT_DISTURB_MODE_ENABLED -> TrackingFault(
-                                "방해 금지 모드로 카메라를 열지 못했어요", "방해 금지 모드를 확인한 뒤 다시 시작해 주세요.")
+                                "방해 금지 모드로 카메라를 열지 못했어요", "방해 금지 모드를 확인해 주세요. $CAMERA_RESTART_NOTE")
                             else -> TrackingFault("카메라를 사용할 수 없어요",
-                                "시스템 카메라 오류 ($code). 카메라를 다시 시작해 주세요.")
+                                "시스템 카메라 오류 ($code). $CAMERA_RESTART_NOTE")
                         }
                         TrackerState.fault = cameraFault
                         clearHelp(resetEpisode = true)
@@ -335,17 +338,13 @@ class TrackingService : LifecycleService() {
         val bounds = DisplaySpace.bounds(this)
         when(action) {
             is EyeAction.Click -> {
-                val ok = service.tap((action.point.first * bounds.width()).toFloat(), (action.point.second * bounds.height()).toFloat())
-                TrackerState.actionStatus = if(ok) "클릭 요청" else "클릭을 실행하지 못했습니다"
+                // Only acceptance is known here; the status therefore says "요청".
+                TrackerState.actionStatus = requestStatus(service.request(
+                    (action.point.first * bounds.width()).toFloat(), (action.point.second * bounds.height()).toFloat()))
             }
             is EyeAction.Scroll -> {
-                val ok = service.scroll(action.direction, bounds.width(), bounds.height())
-                TrackerState.actionStatus = if(ok) when (action.direction) {
-                    ScrollDirection.UP -> "위로 스크롤"
-                    ScrollDirection.DOWN -> "아래로 스크롤"
-                    ScrollDirection.LEFT -> "왼쪽으로 스크롤"
-                    ScrollDirection.RIGHT -> "오른쪽으로 스크롤"
-                } else "스크롤을 실행하지 못했습니다"
+                TrackerState.actionStatus = scrollRequestStatus(action.direction,
+                    service.scroll(action.direction, bounds.width(), bounds.height()))
             }
             is EyeAction.ScrollMode -> {
                 TrackerState.actionStatus = if (action.enabled) "스크롤 모드 켜짐" else "스크롤 모드 꺼짐"
@@ -353,6 +352,23 @@ class TrackingService : LifecycleService() {
             EyeAction.Dictate -> voice.start()
             EyeAction.Cancel -> { TrackerState.actionStatus = "" }
         }
+    }
+
+    /**
+     * Content-scroll bands follow the real system insets, like the accessibility service's navigation
+     * regions (refreshed once a second). Insets can briefly read 0 while System UI reconfigures, so a
+     * value captured only at start could leave the UP band over the status-bar notification target.
+     */
+    private fun refreshScrollBands(now: Long) {
+        if (!refreshDue(now, scrollBandsAt, 1_000)) return
+        scrollBandsAt = now
+        val display = DisplaySpace.bounds(this)
+        val density = resources.displayMetrics.density
+        pipeline.setBottomScrollBand(BottomScrollBand.forDisplay(
+            display.height(), DisplaySpace.navigationBarBottomInset(this), density))
+        // Content scroll-up starts below the status bar; the bar itself is the notification target.
+        topScrollBand = TopScrollBand.forDisplay(display.height(), DisplaySpace.statusBarTopInset(this), density)
+            .also { pipeline.bars.setTopBand(it) }
     }
 
     private fun recoveryPendingIntent() = PendingIntent.getActivity(this, 3,
@@ -367,7 +383,7 @@ class TrackingService : LifecycleService() {
         return Notification.Builder(this, "tracking")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setContentTitle(if (paused) "NoTouch 조작 일시정지" else "NoTouch 시선 추적")
-            .setContentText(TrackerState.fault?.message ?: if (paused) "‘조작 재개’를 누르면 다시 사용할 수 있어요" else "카메라 사용 중 · 도움이 필요하면 눌러 주세요")
+            .setContentText(TrackerState.fault?.message ?: if (paused) "시선 조작 꺼짐 · ‘조작 재개’를 터치하면 다시 사용할 수 있어요" else "카메라 사용 중 · 도움이 필요하면 눌러 주세요")
             .setContentIntent(recoveryPendingIntent()).setOngoing(true)
             .addAction(Notification.Action.Builder(null, "도움", recoveryPendingIntent()).build())
             .addAction(Notification.Action.Builder(null, if (paused) "조작 재개" else "조작 일시정지", toggle).build())
@@ -438,7 +454,7 @@ class TrackingService : LifecycleService() {
         TrackerState.pauseControls()
         clearHelp(resetEpisode = true)
         resetTracking()
-        TrackerState.actionStatus = "조작 일시정지 · 홈이나 알림에서 조작 재개를 선택해 주세요"
+        TrackerState.actionStatus = "조작 일시정지 · 알림이나 NoTouch 홈에서 ‘조작 재개’를 터치해 주세요"
         TrackerState.notifyListeners()
         updateNotification()
     }
@@ -471,7 +487,10 @@ class TrackingService : LifecycleService() {
                 TrackerState.speaking, TrackerState.actionStatus),
             if (enabled) TrackerState.sample?.scrollMode == true else TrackerState.localScrollMode,
             if(enabled) pipeline.bars.direction else TrackerState.localBarDirection,
-            if(enabled) pipeline.bars.progress else TrackerState.localBarProgress)
+            if(enabled) pipeline.bars.progress else TrackerState.localBarProgress,
+            // NoTouch's own screens keep their local top bar; other apps use the band below the status bar.
+            topBandCenterPx = if (enabled) topScrollBand?.centerPx else null,
+            appsTarget = if (enabled) ControlAccessibilityService.instance?.appDrawerTarget() else null)
     }
 
     private fun resetTracking() {
@@ -484,11 +503,12 @@ class TrackingService : LifecycleService() {
 
     private fun fail(message: String, setting: RecoverySetting = RecoverySetting.NONE) {
         if (closing) return
-        TrackerState.fault = TrackingFault(message, when (setting) {
-            RecoverySetting.CAMERA -> "앱 설정에서 카메라 권한을 확인한 뒤 카메라를 다시 시작해 주세요."
-            RecoverySetting.OVERLAY -> "‘다른 앱 위에 표시’를 허용한 뒤 카메라를 다시 시작해 주세요."
-            else -> "NoTouch에서 카메라를 다시 시작해 주세요. 자동으로 보정을 시작하지 않아요."
-        }, setting)
+        // fail() always stops the service, and onDestroy() clears the in-memory calibration.
+        TrackingFault(message, when (setting) {
+            RecoverySetting.CAMERA -> "카메라 권한을 확인해 주세요. $RESTART_RECALIBRATION"
+            RecoverySetting.OVERLAY -> "‘다른 앱 위에 표시’를 허용해 주세요. $RESTART_RECALIBRATION"
+            else -> RESTART_RECALIBRATION
+        }, setting).also { TrackerState.fault = it }
         clearHelp(resetEpisode = true)
         resetTracking()
         closing = true
@@ -535,6 +555,8 @@ class TrackingService : LifecycleService() {
         const val ACTION_STOP = "dev.gazedot.STOP"
         const val ACTION_PAUSE = "dev.gazedot.PAUSE"
         const val ACTION_RESUME = "dev.gazedot.RESUME"
+        private const val RESTART_RECALIBRATION = RecoveryGuidance.STOPPED_RECALIBRATION
+        private const val CAMERA_RESTART_NOTE = RecoveryGuidance.RESTART_IF_PERSISTENT
         private const val ERROR_NOTIFICATION_ID = 2
     }
 }

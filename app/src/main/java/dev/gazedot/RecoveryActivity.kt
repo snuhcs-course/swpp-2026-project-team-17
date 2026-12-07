@@ -22,6 +22,8 @@ class RecoveryActivity : ComponentActivity() {
     private lateinit var resume: Button
     private lateinit var settings: Button
     private lateinit var calibrationHint: TextView
+    private lateinit var cameraHint: TextView
+    private lateinit var resumeHint: TextView
     private val buttons = mutableListOf<Button>()
     private val dwell = TutorialDwell()
     private var target: Button? = null
@@ -70,9 +72,11 @@ class RecoveryActivity : ComponentActivity() {
             }
             startActivity(intent)
         }
+        cameraHint = RecoveryUi.text(this, "").also { column.addView(it) }
         camera = button("카메라 다시 시작") { openExistingFlow(MainActivity.RECOVERY_START) }
         calibrationHint = RecoveryUi.text(this, "").also { column.addView(it) }
         calibration = button(getString(R.string.recognition_help_recalibrate)) { openExistingFlow(MainActivity.RECOVERY_CALIBRATE) }
+        resumeHint = RecoveryUi.text(this, RESUME_HINT).also { column.addView(it) }
         resume = button(getString(R.string.recognition_help_resume)) {
             if (TrackerState.running) startService(Intent(this, TrackingService::class.java).setAction(TrackingService.ACTION_RESUME))
         }
@@ -137,7 +141,11 @@ class RecoveryActivity : ComponentActivity() {
         if (ControlAccessibilityService.instance == null && TrackerState.fault == null)
             text(advice, "NoTouch 눈 조작 접근성 서비스를 켜 주세요. 켜진 뒤 조작 재개를 선택해 주세요.")
         camera.visibility = if (!TrackerState.running || state.phase in listOf(TrackingPhase.ERROR, TrackingPhase.SIGNAL_PENDING)) View.VISIBLE else View.GONE
+        // Restarting goes through stopService(): the running session's calibration is discarded.
+        cameraHint.visibility = camera.visibility
+        text(cameraHint, if (TrackerState.running) RecoveryGuidance.CAMERA_RESTART_WARNING else "카메라를 시작한 뒤 9점 보정을 해 주세요.")
         resume.visibility = if (TrackerState.running && !TrackerState.controls) View.VISIBLE else View.GONE
+        resumeHint.visibility = resume.visibility
         listOf(calibration, camera, resume, settings).forEach { it.alpha = if (it.isEnabled) 1f else .5f }
     }
 
@@ -169,6 +177,7 @@ class RecoveryActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val RESUME_HINT = "일시정지 중에는 시선으로 선택되지 않아요. ‘조작 재개’를 터치하면 지금 보정 그대로 다시 사용할 수 있어요."
         // A separate task for external entry lets Finish return to the previously used app.
         fun externalIntent(context: Context) = Intent(context, RecoveryActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
