@@ -96,20 +96,27 @@ class GazeModel private constructor(
             // on averaged eye features can cancel valid signals and reject both eyes.
             val left = fitSingle(anchors.map { it.copy(eye=it.eye.copy(x=it.eye.leftX,y=it.eye.leftY)) }) ?: return null
             val right = fitSingle(anchors.map { it.copy(eye=it.eye.copy(x=it.eye.rightX,y=it.eye.rightY)) }) ?: return null
-            // Learn constant per-axis reliability from TRAINING observations only.
+            // Fit the existing binocular blend against TRAINING targets directly.
+            // Inverse individual errors assume independent residuals; correlated
+            // eye errors require the cross term or the fused point remains biased.
             // No online recentering, cursor-history learning, gain expansion or new filter.
             fun weight(horizontal:Boolean):Double {
                 if(trainingObservations.isEmpty()) return .5
-                var leftError=0.0;var rightError=0.0
+                var numerator=0.0;var denominator=0.0
                 for(a in trainingObservations) {
                     val l=left.predictBase(a.eye.copy(x=a.eye.leftX,y=a.eye.leftY)) ?: return .5
                     val r=right.predictBase(a.eye.copy(x=a.eye.rightX,y=a.eye.rightY)) ?: return .5
                     val target=if(horizontal) a.x else a.y
-                    leftError+=((if(horizontal) l.first else l.second)-target).pow(2)
-                    rightError+=((if(horizontal) r.first else r.second)-target).pow(2)
+                    val lv=if(horizontal) l.first else l.second
+                    val rv=if(horizontal) r.first else r.second
+                    val difference=lv-rv
+                    numerator+=(target-rv)*difference
+                    denominator+=difference*difference
                 }
-                val total=leftError+rightError
-                return if(!total.isFinite()||total<1e-12) .5 else (rightError/total).coerceIn(0.0,1.0)
+                // Minimize sum((w*left+(1-w)*right)-target)^2, 0 <= w <= 1.
+                // Identical predictions need no preference; never extrapolate between eyes.
+                return if(!numerator.isFinite() || !denominator.isFinite() || denominator<1e-12) .5
+                    else (numerator/denominator).coerceIn(0.0,1.0)
             }
             return GazeModel(left.meanX,left.meanY,left.stdX,left.stdY,left.wx,left.wy,left.reference,
                 maxOf(left.fitError,right.fitError),leftModel=left,rightModel=right,

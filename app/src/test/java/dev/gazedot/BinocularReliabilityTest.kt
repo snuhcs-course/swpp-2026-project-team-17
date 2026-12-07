@@ -4,6 +4,21 @@ import org.junit.Test
 import kotlin.math.hypot
 
 class BinocularReliabilityTest {
+    @Test fun correlatedBinocularErrorsAreCombinedAgainstTheTargetNotAsIndependentNoise() {
+        fun features(x:Double,y:Double,error:Double)=EyeFeatures((x-.5)*.3,(y-.5)*.2,.5,.5,.3,
+            leftX=(x-.5+error)*.3,leftY=(y-.5+error)*.2,
+            rightX=(x-.5-2*error)*.3,rightY=(y-.5-2*error)*.2)
+        val targets=listOf(.08,.5,.92).flatMap{x->listOf(.08,.5,.92).map{y->x to y}}
+        val anchors=targets.map{(x,y)->Anchor(features(x,y,0.0),x,y)}
+        val training=targets.flatMap{(x,y)->listOf(-.06,.06).map{Anchor(features(x,y,it),x,y)}}
+        val model=GazeModel.fit(anchors,training)!!
+        // Previously inverse individual errors chose ~80% left. The target-optimal
+        // combination is ~2/3 left: shared, opposite errors cancel instead of biasing gaze.
+        for((x,y) in listOf(.02 to .03,.31 to .64,.98 to .97)) for(error in listOf(-.05,.05)) {
+            val p=model.predictBase(features(x,y,error))!!
+            assertEquals(x,p.first,.005);assertEquals(y,p.second,.005)
+        }
+    }
     private fun eye(x:Double,y:Double,noise:Double=0.0)=EyeFeatures((x-.5)*.3,(y-.5)*.2,.5,.5,.3,
         leftX=(x-.5)*.3+noise*.03,leftY=(y-.5)*.2+noise*.001,
         rightX=(x-.5)*.3+noise*.002,rightY=(y-.5)*.2+noise*.02)
