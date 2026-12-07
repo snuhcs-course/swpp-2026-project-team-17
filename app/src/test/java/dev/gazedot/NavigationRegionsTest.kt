@@ -18,12 +18,24 @@ class NavigationRegionsTest {
     }
     @Test fun applicationAndScrollBarAndGestureModeAreNotCaptured() {
         assertEquals(1, regions.target(540.0, 2375.0)!!.column)
-        assertNull(regions.target(540.0, 2376.0))
+        assertEquals(1, regions.target(540.0, 2376.0)!!.column)
         assertNull(regions.target(540.0, bottomScrollBand.centerPx.toDouble()))
         assertNull(regions.target(540.0,2255.0))
         assertNull(regions.target(Double.NaN,2400.0))
         assertNull(NavigationRegions(1080, 2400, 144, false, bottomScrollBand).target(540.0,2390.0))
         assertNull(NavigationRegions(1080, 2400, 0, true, bottomScrollBand).target(540.0,2390.0))
+    }
+    @Test fun restoredScrollBandIsAboveNavigationAndStillScrolls() {
+        assertEquals(2088.0/2400,bottomScrollBand.startFraction,1e-9)
+        assertEquals(2232.0/2400,bottomScrollBand.endFraction,1e-9)
+        assertEquals(2160,bottomScrollBand.centerPx)
+        assertTrue(bottomScrollBand.endFraction < (2400-144)/2400.0)
+        val bar=EdgeScrollBar();bar.setBottomBand(bottomScrollBand)
+        var result:ScrollDirection?=null
+        for(i in 0..16) result=bar.update(1000L+i*50,1000L+i*50,EyeState.OPEN,.5 to .9)
+        assertEquals(ScrollDirection.DOWN,result)
+        bar.update(1900,1900,EyeState.OPEN,.5 to .98)
+        assertFalse(bar.ownsInput)
     }
     @Test fun movementWithinCellCompletesDwellWithoutRepeatedClicks() {
         val engine=InteractionEngine(useBars=true)

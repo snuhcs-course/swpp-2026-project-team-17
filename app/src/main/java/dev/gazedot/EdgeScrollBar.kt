@@ -8,12 +8,13 @@ internal data class BottomScrollBand(val startFraction: Double, val endFraction:
     companion object {
         fun coversX(x: Double): Boolean = x in .1.. .9
 
-        fun forDisplay(heightPx: Int, @Suppress("UNUSED_PARAMETER") navigationInsetPx: Int, density: Float): BottomScrollBand {
+        fun forDisplay(heightPx: Int, navigationInsetPx: Int, density: Float): BottomScrollBand {
             val height = heightPx.coerceAtLeast(1)
-            // Use only the physical screen edge, below the navigation button row.
-            val bandHeight = (8 * density).roundToInt().coerceAtLeast(1).coerceAtMost(height)
-            val top = height - bandHeight
-            return BottomScrollBand(top.toDouble() / height, 1.0, top + bandHeight / 2)
+            val gap = (8 * density).roundToInt().coerceAtLeast(1)
+            val bottom = (height - navigationInsetPx.coerceAtLeast(0) - gap).coerceIn(1, height)
+            val bandHeight = (48 * density).roundToInt().coerceAtLeast(1).coerceAtMost(bottom)
+            val top = bottom - bandHeight
+            return BottomScrollBand(top.toDouble() / height, bottom.toDouble() / height, top + bandHeight / 2)
         }
     }
 }
