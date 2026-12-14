@@ -10,6 +10,38 @@ class NaiveGazePipelineTest {
     })!!
     private fun observation(f: EyeFeatures?) = EyeObservation(if (f == null) EyeState.LOST else EyeState.OPEN, f, .2, .2)
 
+    @Test fun uncertainEyeFramesDoNotRestartBlinkSettlingForever() {
+        val p=GazePipeline(); val m=model()
+        p.process(1000,1000,observation(eye(0.0,0.0)),m,true)
+        for(i in 1..12) {
+            val at=1000L+i*100
+            val uncertain=p.process(at,at,EyeObservation(EyeState.UNCERTAIN,null,.13,.13),m,true)
+            assertNull(uncertain.features)
+            assertFalse(uncertain.actions.any { it is EyeAction.Click })
+            val recovered=p.process(at+50,at+50,observation(eye(.01,0.0)),m,true)
+            assertNotNull(recovered.features)
+            assertEquals(TrackingQuality.TRACKING,recovered.quality)
+        }
+    }
+    @Test fun largeMotionInsideOneNavigationCellCanDwellButCannotCrossCells() {
+        val p=GazePipeline(); val m=model()
+        fun key(point:Pair<Double,Double>) = if(point.second>.94)
+            "system-navigation:${(point.first*3).toInt().coerceIn(0,2)}" else null
+        val actions=mutableListOf<EyeAction>()
+        for(i in 0..32) {
+            val at=1000L+i*50
+            val x=if(i%2==0) -.072 else -.036
+            actions+=p.process(at,at,observation(eye(x,.08)),m,true,::key).actions
+        }
+        assertEquals(1,actions.filterIsInstance<EyeAction.Click>().size)
+        val crossing=GazePipeline()
+        val crossed=mutableListOf<EyeAction>()
+        for(i in 0..32) {
+            val at=1000L+i*50
+            crossed+=crossing.process(at,at,observation(eye(if(i%2==0) -.07 else .07,.08)),m,true,::key).actions
+        }
+        assertFalse(crossed.any { it is EyeAction.Click })
+    }
     @Test fun shortFaceDropoutKeepsDisplayButCannotClick() {
         val p=GazePipeline(); val m=model()
         val before=p.process(1000,1000,observation(eye(.02,.01)),m,true)
@@ -22,14 +54,14 @@ class NaiveGazePipelineTest {
         assertNotNull(resumed.point)
         assertTrue(kotlin.math.abs(resumed.point!!.first-before.point!!.first)<.02)
     }
-    @Test fun gentleGainLeavesRawMappingUntouchedAndIsSymmetric() {
+    @Test fun displayDoesNotAmplifyCalibrationMapping() {
         val m=model()
         for (x in listOf(-.02,0.0,.02)) {
             val f=eye(x,x)
             val s=GazePipeline().process(1000,1000,observation(f),m,false)
             assertEquals(m.predictForFiltering(f),s.rawPoint)
-            assertEquals((s.rawPoint!!.first-.5)*1.04+.5,s.point!!.first,1e-9)
-            assertEquals((s.rawPoint.second-.5)*1.04+.5,s.point.second,1e-9)
+            assertEquals(s.rawPoint!!.first,s.point!!.first,1e-9)
+            assertEquals(s.rawPoint.second,s.point.second,1e-9)
         }
     }
     @Test fun isolatedSpikeCannotTriggerAnActionWhileDisplayRemainsContinuous() {

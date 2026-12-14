@@ -30,7 +30,7 @@ class TrackingContinuityTest {
         p.process(1000,1000,open(0.0),m,true)
         for(t in 1400L..2500L step 100) assertNull(p.process(t,t,lost,m,true).point)
         val back=p.process(2600,2600,open(.05),m,true)
-        assertEquals((back.rawPoint!!.first-.5)*1.04+.5,back.point!!.first,1e-6)
+        assertEquals(back.rawPoint!!.first,back.point!!.first,1e-6)
         assertEquals(0f,back.dwellProgress)
     }
 
@@ -52,6 +52,6 @@ class TrackingContinuityTest {
         val p=GazePipeline()
         p.process(1000,1000,open(0.0),model(),false)
         val next=p.process(1100,1100,open(.05),model(),false)
-        assertEquals((next.rawPoint!!.first-.5)*1.04+.5,next.point!!.first,1e-6)
+        assertEquals(next.rawPoint!!.first,next.point!!.first,1e-6)
     }
 }

@@ -89,7 +89,7 @@ class GazeStabilizerTest {
         var legacy=.5
         for(i in 1..30) {
             val raw=if(i<10) .9 else if(i<20) .1 else .7
-            legacy+=.30*(raw-legacy)
+            legacy+=.28*(raw-legacy)
             assertEquals(legacy,f.update(raw to .5,i*66L).point.first,1e-9)
         }
     }

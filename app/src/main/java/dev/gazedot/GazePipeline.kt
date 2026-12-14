@@ -39,6 +39,7 @@ class GazePipeline(private val trackingMaxAgeMs: Long = 500, private val actionM
     private var lastPositionAt: Long? = null
     private var closureAt: Long? = null
     private var reopenedAt: Long? = null
+    private var lastRawNavigationKey: String? = null
     val pending get() = interaction.pending
 
     internal fun setBottomScrollBand(band: BottomScrollBand) = interaction.setBottomScrollBand(band)
@@ -52,7 +53,7 @@ class GazePipeline(private val trackingMaxAgeMs: Long = 500, private val actionM
         stabilizer.reset()
         lastTimestamp = null
         model = null
-        closureAt = null; reopenedAt = null
+        closureAt = null; reopenedAt = null; lastRawNavigationKey = null
     }
 
     fun process(timestampMs: Long, nowMs: Long, observation: EyeObservation,
@@ -71,10 +72,10 @@ class GazePipeline(private val trackingMaxAgeMs: Long = 500, private val actionM
         lastTimestamp = timestampMs
         if (observation.state == EyeState.LOST) {
             closureAt = null; reopenedAt = null
-        } else if (observation.state != EyeState.OPEN) {
+        } else if (observation.state in listOf(EyeState.CLOSED, EyeState.LEFT_WINK, EyeState.RIGHT_WINK)) {
             if (closureAt == null) closureAt = timestampMs
             reopenedAt = null
-        } else if (closureAt != null && reopenedAt == null) reopenedAt = timestampMs
+        } else if (observation.state == EyeState.OPEN && closureAt != null && reopenedAt == null) reopenedAt = timestampMs
         val settling = observation.state == EyeState.OPEN && reopenedAt?.let { timestampMs-it < 150 } == true
         val held = closureAt != null && timestampMs-closureAt!! <= 1200
         if (observation.state == EyeState.OPEN && !settling) { closureAt=null; reopenedAt=null }
@@ -92,13 +93,21 @@ class GazePipeline(private val trackingMaxAgeMs: Long = 500, private val actionM
         if (filtered != null) { smoothed = filtered.point; lastPositionAt = timestampMs }
         val displayHeld = lastPositionAt?.let { timestampMs-it in 0..350 } == true
         val displayPoint = smoothed.takeIf { filtered != null || held || displayHeld }
-        // A small, symmetric display gain; raw predictions and calibration remain unchanged.
-        val screenPoint=displayPoint?.let {
-            ((it.first-.5)*1.04+.5).coerceIn(0.0,1.0) to
-                ((it.second-.5)*1.04+.5).coerceIn(0.0,1.0)
-        }
+        val screenPoint=displayPoint?.let { it.first.coerceIn(0.0,1.0) to it.second.coerceIn(0.0,1.0) }
+        // A three-button cell is deliberately wider than the point-spike threshold.
+        // Require consecutive raw samples AND the displayed point in the same cell;
+        // crossing a cell or losing eye evidence still cannot authorize selection.
+        val displayKey = if (actionsEnabled && filtered != null) screenPoint?.let { targetKey?.invoke(it) } else null
+        val rawNavigationKey = if (displayKey in listOf("system-navigation:0", "system-navigation:1", "system-navigation:2")) position?.let {
+            targetKey?.invoke(it.first.coerceIn(0.0,1.0) to it.second.coerceIn(0.0,1.0))
+        }?.takeIf { it == displayKey } else null
+        // Restore the resolver's displayed-target state after the raw-position check.
+        if (rawNavigationKey != null || displayKey?.startsWith("system-navigation:") == true)
+            screenPoint?.let { targetKey?.invoke(it) }
+        val stableNavigation = rawNavigationKey != null && rawNavigationKey == lastRawNavigationKey && rawNavigationKey == displayKey
+        lastRawNavigationKey = rawNavigationKey
         val quality = when {
-            settling || filtered?.confirmed == false -> TrackingQuality.UNCERTAIN
+            settling || (filtered?.confirmed == false && !stableNavigation) -> TrackingQuality.UNCERTAIN
             features != null -> if (position == null) TrackingQuality.OUT_OF_RANGE else TrackingQuality.TRACKING
             observation.state == EyeState.LOST -> TrackingQuality.LOST
             observation.state == EyeState.CLOSED -> TrackingQuality.CLOSED
@@ -107,7 +116,7 @@ class GazePipeline(private val trackingMaxAgeMs: Long = 500, private val actionM
         val actions = if (actionsEnabled && predictor != null && nowMs-timestampMs in 0..actionMaxAgeMs) {
             // Coordinate conversion failure is not face loss: pause movement without clearing the mode.
             val eye = observation.state
-            interaction.update(timestampMs, eye, if (quality == TrackingQuality.TRACKING) screenPoint else null, targetKey = if (quality == TrackingQuality.TRACKING) screenPoint?.let { targetKey?.invoke(it) } else null, receivedAt = nowMs)
+            interaction.update(timestampMs, eye, if (quality == TrackingQuality.TRACKING) screenPoint else null, targetKey = if (quality == TrackingQuality.TRACKING) displayKey else null, receivedAt = nowMs)
         } else {
             val hadDwell = pending
             cancelInteraction()

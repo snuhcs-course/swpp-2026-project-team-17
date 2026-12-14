@@ -20,7 +20,7 @@ class GazeStabilizer {
         // apply one normal frame, rather than spending the whole blink catching up.
         val elapsed=(time-(at?:time)).coerceAtLeast(0)
         val dt=(if(elapsed > 150) 66L else elapsed).toDouble()
-        val alpha=1-(1-.30).pow(dt/66.0)
+        val alpha=1-(1-.28).pow(dt/66.0)
         val next=old.first+alpha*(raw.first-old.first) to old.second+alpha*(raw.second-old.second)
         point=next; at=time; previousRaw=raw
         return Result(next,confirmed)
