@@ -242,8 +242,12 @@ internal class NativeWritingPanel(
             buttons.keys.filter { it.startsWith("candidate:") || it.startsWith("phrase:") }.toList().forEach(buttons::remove)
             candidates.removeAllViews()
             if (items.isEmpty()) return
-            val words = row()
+            var words = row()
             items.forEachIndexed { index, candidate ->
+                if (candidate.kind == CandidateKind.WORD && words.childCount >= 2) {
+                    if (words.parent == null) candidates.addView(words)
+                    words = row()
+                }
                 val parent = if (candidate.kind == CandidateKind.WORD) words else row()
                 val key = "candidate:$index"
                 button(key, candidate.replacement, parent) { apply(candidate) }.apply {

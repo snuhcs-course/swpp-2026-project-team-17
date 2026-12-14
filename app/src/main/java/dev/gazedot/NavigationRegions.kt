@@ -159,3 +159,7 @@ internal fun orderedSystemNavigation(buttons: Map<Int, Float>): List<Pair<Float,
     if (buttons.size != 3 || buttons.values.any { !it.isFinite() } || buttons.values.toSet().size != 3) return emptyList()
     return buttons.map { it.value to it.key }.sortedBy { it.first }
 }
+
+/** A service/overlay can report zero insets even in explicit three-button mode. */
+internal fun navigationBottomInset(reported: Int, resourceHeight: Int, mode: Int?): Int =
+    if(reported>0) reported else if(mode==0) resourceHeight.coerceAtLeast(0) else 0

@@ -193,10 +193,8 @@ class ControlAccessibilityService : AccessibilityService() {
     }
     private fun regions(bounds: android.graphics.Rect): NavigationRegions =
         navigationRegions.get(android.os.SystemClock.uptimeMillis(), bounds.width(), bounds.height()) {
-            val modeId = resources.getIdentifier("config_navBarInteractionMode", "integer", "android")
-            // Do not convert a gesture handle or two-button mode into three buttons.
-            val threeButtons = (modeId != 0 && runCatching { resources.getInteger(modeId) == 0 }.getOrDefault(false)) ||
-                (navigationAction(0) != null)
+            // Use the user's selected navigation mode, not just framework defaults.
+            val threeButtons = DisplaySpace.navigationMode(this) == 0 || navigationAction(0) != null
             val inset = DisplaySpace.navigationBarBottomInset(this)
             val density = resources.displayMetrics.density
             val bottomScrollBand = BottomScrollBand.forDisplay(bounds.height(), inset, density)
@@ -220,7 +218,8 @@ class ControlAccessibilityService : AccessibilityService() {
             val visible = windows
             var visits = 0
             fun visit(node: AccessibilityNodeInfo, depth: Int) {
-                if (++visits > 100 || depth > 12 || !node.isVisibleToUser) return
+                // Some System UI containers have no visible bounds but expose visible children.
+                if (++visits > 350 || depth > 20) return
                 val rect = android.graphics.Rect().also { node.getBoundsInScreen(it) }
                 val action = when (node.viewIdResourceName?.substringAfterLast('/')) {
                     "back" -> GLOBAL_ACTION_BACK
@@ -228,7 +227,7 @@ class ControlAccessibilityService : AccessibilityService() {
                     "recent_apps", "recents" -> GLOBAL_ACTION_RECENTS
                     else -> null
                 }
-                if (action != null && node.isEnabled && rect.width()>0 && rect.height()>0 &&
+                if (action != null && node.isVisibleToUser && node.isEnabled && rect.width()>0 && rect.height()>0 &&
                     rect.centerY() >= top && rect.centerY() < bounds.height()) found[action]=rect.exactCenterX()
                 for (i in 0 until node.childCount) {
                     val child=node.getChild(i) ?: continue
@@ -239,6 +238,7 @@ class ControlAccessibilityService : AccessibilityService() {
                 for (window in visible) {
                     if (window.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM) continue
                     val root=window.root ?: continue
+                    visits = 0
                     try {
                         if (root.packageName?.toString()=="com.android.systemui") visit(root,0)
                     } finally { root.recycle() }

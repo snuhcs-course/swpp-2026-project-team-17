@@ -80,11 +80,17 @@ internal data class WritingCandidate(
 
 internal data class PredictionInput(val version: Long, val text: String) {
     val wordStart get() = text.indexOfLast { it.isWhitespace() || it in ".,!?。！？" } + 1
-    fun candidates(words: List<String>, continuation: String): List<WritingCandidate> {
+    fun candidates(words: List<String>, continuation: String, replacements: List<String> = emptyList()): List<WritingCandidate> {
+        if (replacements.isNotEmpty()) return replacements.asSequence().map { it.trim() }.filter {
+            it.isNotBlank() && it != text && it.length <= 2000 && it.none(Char::isISOControl) &&
+                it.startsWith(text.take(wordStart)) && predictionPrefixMatches(text.substring(wordStart), it.substring(wordStart))
+        }.distinct().take(6).map {
+            WritingCandidate(version, CandidateKind.WORD, 0, text.length, text, it)
+        }.toList()
         val current = text.substring(wordStart)
         val result = words.asSequence().map { it.trim() }.filter {
             it.isNotEmpty() && it.length <= 80 && it.none { c -> c.isWhitespace() || c.isISOControl() } &&
-                it != current && hangulParts(it).startsWith(hangulParts(current))
+                it != current && predictionPrefixMatches(current,it)
         }.distinct().take(2).map {
             WritingCandidate(version, CandidateKind.WORD, wordStart, text.length, current,
                 WritingSpacing.word(text.take(wordStart), it))
@@ -146,6 +152,15 @@ internal object WritingSpacing {
         val last = before.lastOrNull()
         return if (last == null || last.isWhitespace()) body else " $body"
     }
+}
+
+internal fun predictionPrefixMatches(prefix: String, candidate: String): Boolean {
+    if (prefix.isNotEmpty() && prefix.all { it in "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ" }) {
+        val initials="ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+        val sequence=candidate.filter { it in '\uAC00'..'\uD7A3' }.map { initials[(it.code-0xAC00)/588] }.joinToString("")
+        return sequence.startsWith(prefix)
+    }
+    return hangulParts(candidate).startsWith(hangulParts(prefix))
 }
 
 internal fun hangulParts(text: String): String = buildString {

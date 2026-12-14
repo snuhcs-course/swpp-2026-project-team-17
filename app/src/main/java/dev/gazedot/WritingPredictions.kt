@@ -118,8 +118,11 @@ internal class WritingPredictions(private val changed: () -> Unit) {
                         message = "예측을 가져오지 못했어요. 직접 입력을 계속할 수 있어요."
                     } else {
                         val words = result.optJSONArray("words") ?: JSONArray()
-                        gate.offer(input.version, input.candidates((0 until words.length()).map { words.optString(it) }, result.optString("continuation")))
-                        message = "후보를 선택하거나 계속 입력해 주세요"
+                        val replacements=result.optJSONArray("replacements") ?: JSONArray()
+                        val suggestions=input.candidates((0 until words.length()).map { words.optString(it) }, result.optString("continuation"),
+                            (0 until replacements.length()).map { replacements.optString(it) })
+                        gate.offer(input.version, suggestions)
+                        message = if(suggestions.isEmpty()) "추천이 없어요. 글자를 조금 더 입력해 주세요." else "후보를 선택하면 입력 내용을 교체해요"
                     }
                     changed()
                 }
