@@ -10,6 +10,28 @@ class NaiveGazePipelineTest {
     })!!
     private fun observation(f: EyeFeatures?) = EyeObservation(if (f == null) EyeState.LOST else EyeState.OPEN, f, .2, .2)
 
+    @Test fun shortFaceDropoutKeepsDisplayButCannotClick() {
+        val p=GazePipeline(); val m=model()
+        val before=p.process(1000,1000,observation(eye(.02,.01)),m,true)
+        val missing=p.process(1300,1300,observation(null),m,true)
+        assertEquals(before.point,missing.point)
+        assertEquals(TrackingQuality.LOST,missing.quality)
+        assertFalse(missing.actions.any { it is EyeAction.Click || it is EyeAction.Scroll })
+        assertNull(p.process(1351,1351,observation(null),m,true).point)
+        val resumed=p.process(1400,1400,observation(eye(.021,.011)),m,true)
+        assertNotNull(resumed.point)
+        assertTrue(kotlin.math.abs(resumed.point!!.first-before.point!!.first)<.02)
+    }
+    @Test fun gentleGainLeavesRawMappingUntouchedAndIsSymmetric() {
+        val m=model()
+        for (x in listOf(-.02,0.0,.02)) {
+            val f=eye(x,x)
+            val s=GazePipeline().process(1000,1000,observation(f),m,false)
+            assertEquals(m.predictForFiltering(f),s.rawPoint)
+            assertEquals((s.rawPoint!!.first-.5)*1.04+.5,s.point!!.first,1e-9)
+            assertEquals((s.rawPoint.second-.5)*1.04+.5,s.point.second,1e-9)
+        }
+    }
     @Test fun isolatedSpikeCannotTriggerAnActionWhileDisplayRemainsContinuous() {
         val m=model();val p=GazePipeline()
         val initial=p.process(1000,1000,observation(eye(0.0,0.0)),m,true)

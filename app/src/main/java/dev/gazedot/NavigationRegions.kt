@@ -39,8 +39,10 @@ internal class NavigationRegions(private val width: Int, private val height: Int
         if (appsAvailable) appsRegion?.takeIf { it.contains(x, y) }?.let {
             return Target(-1, it.centerX.toFloat(), it.centerY.toFloat(), Kind.APP_DRAWER)
         }
+        // Include the small gap below the scroll band, never the band itself.
+        val navigationTop = minOf((height-inset).toDouble(), bottomScrollBand.endFraction * height)
         if (!threeButtons || inset <= 0 || inset >= height ||
-            y !in (height-inset).toDouble()..height.toDouble()) return null
+            y <= navigationTop || y > height.toDouble()) return null
         val horizontalFraction = x / width
         if (bottomScrollBand.contains(horizontalFraction, y / height)) return null
         val column = (horizontalFraction * 3).toInt().coerceIn(0,2)

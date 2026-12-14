@@ -16,11 +16,27 @@ class NavigationRegionsTest {
         assertEquals(180f, regions.target(0.0,2400.0)!!.x)
         assertEquals(2328f, regions.target(0.0,2400.0)!!.y)
     }
+    @Test fun gapBelowScrollBandSharesStableNavigationTargets() {
+        for (x in listOf(100.0,540.0,950.0)) {
+            assertEquals(regions.target(x,2300.0)!!.key,regions.target(x,2240.0)!!.key)
+            assertNull(regions.target(x,bottomScrollBand.endFraction*2400))
+        }
+        val engine=InteractionEngine(useBars=true)
+        engine.setBottomScrollBand(bottomScrollBand)
+        val clicks=mutableListOf<EyeAction>()
+        for (i in 0..40) {
+            val y=if(i%2==0) 2240.0 else 2300.0
+            clicks+=engine.update(1000L+i*50,EyeState.OPEN,.5 to y/2400,
+                targetKey=regions.target(540.0,y)!!.key)
+        }
+        assertEquals(1, clicks.filterIsInstance<EyeAction.Click>().size)
+        assertFalse(clicks.any { it is EyeAction.Scroll })
+    }
     @Test fun applicationAndScrollBarAndGestureModeAreNotCaptured() {
         assertEquals(1, regions.target(540.0, 2375.0)!!.column)
         assertEquals(1, regions.target(540.0, 2376.0)!!.column)
         assertNull(regions.target(540.0, bottomScrollBand.centerPx.toDouble()))
-        assertNull(regions.target(540.0,2255.0))
+        assertEquals(1, regions.target(540.0,2255.0)!!.column)
         assertNull(regions.target(Double.NaN,2400.0))
         assertNull(NavigationRegions(1080, 2400, 144, false, bottomScrollBand).target(540.0,2390.0))
         assertNull(NavigationRegions(1080, 2400, 0, true, bottomScrollBand).target(540.0,2390.0))

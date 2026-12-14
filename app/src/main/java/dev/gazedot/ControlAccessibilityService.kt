@@ -103,7 +103,7 @@ class ControlAccessibilityService : AccessibilityService() {
     fun appDrawerTarget(): AppsRegion? {
         if (!appDrawerTargetAvailable()) return null
         // Same formula as the hit region; computed directly so drawing never refreshes the
-        // navigation cache (whose three-button fallback depends on the current gaze row).
+        // navigation cache.
         val bounds = DisplaySpace.bounds(this)
         val density = resources.displayMetrics.density
         return AppsRegion.forDisplay(bounds.width(), bounds.height(), BottomScrollBand.forDisplay(
@@ -191,12 +191,12 @@ class ControlAccessibilityService : AccessibilityService() {
         systemNavigation = emptyList()
         navigationTargetActive = false
     }
-    private fun regions(bounds: android.graphics.Rect, y: Double): NavigationRegions =
+    private fun regions(bounds: android.graphics.Rect): NavigationRegions =
         navigationRegions.get(android.os.SystemClock.uptimeMillis(), bounds.width(), bounds.height()) {
             val modeId = resources.getIdentifier("config_navBarInteractionMode", "integer", "android")
             // Do not convert a gesture handle or two-button mode into three buttons.
             val threeButtons = (modeId != 0 && runCatching { resources.getInteger(modeId) == 0 }.getOrDefault(false)) ||
-                (y >= bounds.height()*.9 && navigationAction(0) != null)
+                (navigationAction(0) != null)
             val inset = DisplaySpace.navigationBarBottomInset(this)
             val density = resources.displayMetrics.density
             val bottomScrollBand = BottomScrollBand.forDisplay(bounds.height(), inset, density)
@@ -207,7 +207,7 @@ class ControlAccessibilityService : AccessibilityService() {
         }
     private fun navigationTarget(x: Double, y: Double,
         bounds: android.graphics.Rect = DisplaySpace.bounds(this)): NavigationRegions.Target? =
-        regions(bounds, y).target(x, y, appDrawerTargetAvailable())
+        regions(bounds).target(x, y, appDrawerTargetAvailable())
     /** Resolve actual System UI order; Samsung can swap back and recents. */
     @Suppress("DEPRECATION")
     private fun navigationAction(column: Int): Int? {

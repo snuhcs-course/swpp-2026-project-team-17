@@ -84,12 +84,12 @@ class GazeStabilizerTest {
         for (i in 31..42) p=f.update(.65 to .5,i*66L).point
         assertTrue("settles at the destination",abs(.65-p.first)<.006)
     }
-    @Test fun matchesV14InterpolationAtOriginalCadence() {
+    @Test fun matchesGentleResponseAtOriginalCadence() {
         val f=GazeStabilizer(); f.update(.5 to .5,0)
         var legacy=.5
         for(i in 1..30) {
             val raw=if(i<10) .9 else if(i<20) .1 else .7
-            legacy+=.28*(raw-legacy)
+            legacy+=.30*(raw-legacy)
             assertEquals(legacy,f.update(raw to .5,i*66L).point.first,1e-9)
         }
     }
